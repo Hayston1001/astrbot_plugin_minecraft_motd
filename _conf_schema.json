@@ -189,7 +189,7 @@
         "condition": {"query_type": "proxy", "proxy_query_method": "direct"}
     },
     "enable_all_sessions": {
-        "description": "跳过会话白名单",
+        "description": "对所有会话生效",
         "type": "bool",
         "hint": "按群配置时仍须匹配本群关键词, 私聊不触发查询",
         "default": true
@@ -197,7 +197,8 @@
     "enabled_sessions": {
         "description": "允许使用插件的会话列表",
         "type": "list",
-        "hint": "关闭[跳过会话白名单]后, 两种配置模式都只允许名单内的会话查询. 填写 /sid 返回的完整会话 ID",
+        "_special": "umo",
+        "hint": "关闭[对所有会话生效]后, 两种配置模式都只允许名单内的会话查询. 从 AstrBot 已识别的会话中选择, 也可手动填写完整会话 ID",
         "default": [],
         "condition": {"enable_all_sessions": false}
     },
