@@ -2552,7 +2552,7 @@ class MOTDPlugin(Star):
             logger.warning(f"[MOTD] 读取已知群聊失败: {e}")
         self._refresh_group_options()
         self._group_catalog_ready = True
-        if astrbot_web is not None and (Path(__file__).parent / "views" / "群配置" / "index.html").is_file():
+        if astrbot_web is not None and (Path(__file__).parent / "views" / "group-config" / "index.html").is_file():
             schema = self.config.schema
             schema["group_default_servers"]["invisible"] = True
             schema["group_query_keywords"]["invisible"] = True

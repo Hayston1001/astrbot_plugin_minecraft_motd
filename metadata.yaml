@@ -19,3 +19,6 @@ tags:
   - 游戏工具
   - 服务器状态
   - 图片渲染
+views:
+  - name: group-config
+    title: MOTD 按群配置页
