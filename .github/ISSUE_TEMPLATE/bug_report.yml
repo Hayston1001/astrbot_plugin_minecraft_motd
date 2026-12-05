@@ -1,0 +1,75 @@
+name: 问题反馈
+description: 报告查询, 配置或消息输出中的异常
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先搜索已有 issue. 附上实际发送的消息和相关配置, 便于复现.
+        issue 和附件是公开的. 请移除账号凭据, 群号, 会话 ID 和不宜公开的服务器地址.
+
+  - type: input
+    id: astrbot_version
+    attributes:
+      label: AstrBot 版本
+    validations:
+      required: true
+
+  - type: input
+    id: plugin_version
+    attributes:
+      label: 插件版本
+    validations:
+      required: true
+
+  - type: dropdown
+    id: query_mode
+    attributes:
+      label: 查询类型
+      options:
+        - Java 版
+        - 基岩版
+        - 代理模式 (velostat)
+        - 代理模式 (子服直连)
+        - 不涉及查询或不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: 平台与相关配置
+      description: 写明消息平台. 按问题补充相关信息, 例如服务端版本, 查询超时, API 回退, 输出模式或自定义触发词.
+      placeholder: "例如: QQ 官方 Webhook, 基岩版 BDS 26.60, 图片输出"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 写出实际发送的消息或 WebUI 操作. 查询时请保留是否带斜杠及是否填写端口的信息.
+      placeholder: |
+        1. 在插件配置中设置...
+        2. 在群聊中发送 `/motdb mc.example.com:19132`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 贴出收到的回复或错误. 如果没有回复, 请注明.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 可附上同一次复现的 `[MOTD]` 日志或输出截图. 指令路由问题可附 DEBUG 日志.

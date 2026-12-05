@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全漏洞
+    url: https://github.com/Hayston1001/astrbot_plugin_minecraft_motd/security/advisories/new
+    about: 请通过 GitHub 私密报告联系维护者.
+  - name: 使用交流与功能讨论
+    url: https://github.com/Hayston1001/astrbot_plugin_minecraft_motd/discussions
+    about: 到 GitHub Discussions 询问用法, 分享经验或讨论功能建议.
+  - name: 安装与配置说明
+    url: https://github.com/Hayston1001/astrbot_plugin_minecraft_motd/blob/main/README.md
+    about: 查阅安装方法, 配置项和查询指令.
