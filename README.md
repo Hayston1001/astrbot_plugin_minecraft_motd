@@ -112,17 +112,17 @@
 
 | 配置项 | 说明 | 建议值 |
 |--------|------|--------|
-| `default_server` | 默认服务器地址 | `n.rainplay.cn` |
-| `default_port` | 默认服务器端口 | `46861` |
-| `java_triggers` | Java 版查询触发词 | `["motd"]` |
-| `bedrock_triggers` | 基岩版查询触发词 | `["motd-bedrock", "motdb"]` |
+| `default_java_server` | Java 默认查询地址 | `n.rainplay.cn:46861` |
+| `default_bedrock_server` | 基岩默认查询地址 | `mc.example.com:19132` |
+| `enable_group_defaults` | 启用按群配置 | `false` |
+| `group_default_servers` | 群配置列表, 设置各群的默认服及关键词 | `[]` |
+| `keyword_routes` | 关键词列表(关闭按群配置时使用). 每条可配置多个词, 并选择查默认服或指定服务器 | `motd`, `motd-bedrock`, `motdb` |
 | `query_type` | 查询类型 | `normal` |
 | `proxy_query_method` | 代理查询方式 | `velostat` |
 | `velostat_api_url` | velostat API 地址 | `http://代理IP:8080` |
 | `sub_servers` | 子服地址列表 | `lobby:host:port,survival:host:port` |
-| `enable_all_sessions` | 对所有会话生效 | true |
-| `enabled_sessions` | 会话白名单(关闭"对所有会话生效"后生效, 填会话 ID, 可用 `/sid` 获取) | `[]` |
-| `admin_only_config` | 兼容配置项; `/motdconfig` 和 `/motdr` 始终仅管理员可用 | true |
+| `enable_all_sessions` | 跳过会话白名单检查; 不改变按群配置的查询范围 | true |
+| `enabled_sessions` | 会话白名单(关闭"跳过会话白名单"后生效, 填 `/sid` 返回的完整会话 ID) | `[]` |
 | `use_api` | Java 版直连失败后回退调用 mcstatus.io API | true |
 | `output_mode` | 输出模式: `image` 渲染像素风图片卡片 / `text` 纯文本(跳过渲染与头像预取, 几乎零开销) | `image` |
 | `card_height_mode` | 卡片高度: `auto` 随内容自适应(紧凑无留白) / `fixed` 固定高度 720px(玩家少时补白, 尺寸统一) | `auto` |
@@ -134,6 +134,17 @@
 | `avatar_cache_ttl` | 头像刷新周期(小时), 过期后由后台静默刷新 | `12` |
 | `avatar_neg_cache_ttl` | 头像后台下载失败负缓存(分钟), 该时长内不再重复入队重试; 0 为关闭 | `30` |
 
+**按群配置:** 在插件卡片打开"群配置"页面, 启用按群配置, 点击"添加群配置". 关闭按群配置后, 在常规配置页分别设置 Java 和基岩默认查询地址, 并在全局关键词列表中添加条目.
+
+- **群配置条目:** 从下拉框选群, 设置 Java 和基岩默认地址, 再在本条目内添加关键词. 默认地址留空表示本群没有该类型的默认服.
+- **关键词条目:** 可添加多个词, 选择服务器类型. 默认查询本群对应类型的默认服; 打开"使用非本群默认地址"后, 可单独填写查询地址.
+
+下拉框显示 AstrBot 已识别的群. 找不到目标群时, 在群里发一条能唤醒机器人的消息, 再重新打开页面. Discord 按频道配置, Telegram 群的话题也可分别配置. 旧版 AstrBot 若不支持插件页面, 可在常规配置页分别编辑群默认地址和群关键词.
+
+启用按群配置后, 每个群只响应本群关键词. 私聊和未配置关键词的群不触发查询. 关闭按群配置后, 群聊和私聊使用已保存的全局关键词及其对应类型的默认地址. 某条全局关键词需要查其他服务器时, 打开该条目的"使用非默认地址".
+
+关键词匹配且会话获准后, 按这个顺序选地址: 消息中指定的地址 > 关键词指定的地址 > 当前模式下对应服务器类型的默认地址. 缺少地址时会提示设置. 会话白名单、查询类型、超时和输出方式由插件配置统一控制. 代理模式只影响 Java 查询, 子服仍按代理设置查询.
+
 ### 2. 配置文件方式
 
 也可以直接编辑 `data/config/astrbot_plugin_minecraft_motd_config.json`：
@@ -141,8 +152,8 @@
 **普通查询模式**：
 ```json
 {
-    "default_server": "",
-    "default_port": 25565,
+    "default_java_server": "",
+    "default_bedrock_server": "",
     "query_type": "normal",
     "enable_all_sessions": true,
     "enabled_sessions": [],
@@ -163,8 +174,8 @@
 **代理查询模式(velostat)**：
 ```json
 {
-    "default_server": "",
-    "default_port": 25565,
+    "default_java_server": "",
+    "default_bedrock_server": "",
     "query_type": "proxy",
     "proxy_query_method": "velostat",
     "velostat_api_url": "http://proxy.example.com:8080",
@@ -185,8 +196,8 @@
 **代理查询模式(子服直连)**：
 ```json
 {
-    "default_server": "proxy.example.com",
-    "default_port": 25565,
+    "default_java_server": "proxy.example.com:25565",
+    "default_bedrock_server": "",
     "query_type": "proxy",
     "proxy_query_method": "direct",
     "sub_servers": "lobby:127.0.0.1:25566,survival:127.0.0.1:25567",
@@ -206,22 +217,19 @@
 
 ## 使用方法
 
-### 自定义查询触发词
+### 查询关键词
 
-在 AstrBot WebUI 的插件配置中分别设置 Java 版和基岩版的查询触发词，保存后重载插件。例如：
+在 AstrBot WebUI 的"关键词列表"中添加条目, 并选择服务器类型. 启用按群配置时, 在对应群的"关键词列表"中添加. 每条可填多个词, 填写时每项一个, 不带空格或斜杠. 例如:
 
-```json
-{
-    "java_triggers": ["motd", "查服"],
-    "bedrock_triggers": ["查基岩", "motdb"]
-}
-```
+- 填 `motd` 和 `查服`, 查询地址留空: 两个词都查默认服.
+- 填 `服务器1` 和 `服1`, 查询地址填 `a.example.com`: 两个词都查 A 服.
+- 再添加一条, 填 `服务器2` 和 `服2`, 查询地址填 `b.example.com:25566`: 两个词都查 B 服.
 
-- 发送 `查服` 或 `/查服` 查询默认服务器；在触发词后加空格和地址可查询指定服务器，例如 `查基岩 mc.example.com:19132`。
-- 配置时每项填写一个触发词，不含空格和斜杠。Java 版与基岩版请使用不同的词。
-- 保留默认触发词可继续使用原指令；移除即可停用。清空列表可关闭对应版本的查询指令。
+发送 `查服` 或 `/查服` 都可以查询. 也可在词后加空格和地址, 临时查询其他服务器. 同一范围内重复配置同一个词时, 采用列表中的第一条有效配置.
 
-默认服务器地址和端口由两个版本共用；查询基岩版默认服务器时，请将默认端口设为该服务器的端口（通常为 19132）。
+从 v3.5.1 升级时, 原来共用的默认地址和端口会复制到 Java 和基岩的默认查询地址. 原有的两份关键词列表分别迁为对应类型的全局关键词条目, "使用非默认地址"保持关闭. 旧列表为空时, 对应版本不会新增关键词. 迁移只执行一次.
+
+默认地址可带端口. 省略时 Java 用 `25565`, 基岩用 `19132`.
 
 > [!NOTE]
 > 本插件会自动并行探测 RakNet 与 NetherNet(含仅接受 HTTPS 的服务器)，无需额外配置
@@ -252,8 +260,8 @@
 
 | 指令 | 说明 | 示例 |
 |------|------|------|
-| `/motdconfig default <地址:端口>` | 设置默认服务器 | `/motdconfig default n.rainplay.cn:46861` |
-| `/motdconfig get` | 查看当前配置 | `/motdconfig get` |
+| `/motdconfig default <地址:端口>` | 关闭按群配置时设置 Java 默认查询地址 | `/motdconfig default n.rainplay.cn:46861` |
+| `/motdconfig get` | 查看当前配置; 启用按群配置后, 在群内显示本群默认地址和识别信息 | `/motdconfig get` |
 | `/motdr` | 清空头像/图标缓存, 下次查询重新下载(立即刷新) | `/motdr` |
 
 > ⚠️ **注意**: 配置指令仅管理员可用. 
@@ -270,7 +278,7 @@
 
 2. **检查配置是否正确**
    - 在 WebUI 中查看插件配置
-   - 确认 `default_server` 和 `default_port` 已设置
+   - 确认当前模式下已设置该服务器类型的默认地址, 或为关键词指定查询地址
    - 确认 `enable_all_sessions` 为 true
 
 3. **检查日志级别**

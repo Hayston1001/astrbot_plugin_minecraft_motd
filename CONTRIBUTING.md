@@ -41,7 +41,7 @@ python -m json.tool _conf_schema.json
 
 发布由维护者完成. 版本号只改 `metadata.yaml` 中的 `version`, 并在 [CHANGELOG.md](CHANGELOG.md) 顶部添加对应的 `## vX.Y.Z` 小节. 推送 `vX.Y.Z` tag 后, [发布工作流](.github/workflows/release.yml) 校验版本号, 读取对应的更新说明, 并创建 Release.
 
-发布包包含 `main.py`, `metadata.yaml`, `_conf_schema.json`, `README.md`, `CHANGELOG.md`, `LICENSE` 和 `logo.png`. README 的预览图片和开发文件不随包分发.
+发布包包含 `main.py`, `metadata.yaml`, `_conf_schema.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `logo.png` 和群配置页面 `views/`. README 的预览图片和开发文件不随包分发.
 
 ## 许可证
 

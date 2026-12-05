@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>群配置</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      color: var(--astrbot-color-text, CanvasText);
+      background: var(--astrbot-color-background, Canvas);
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main { max-inline-size: 62rem; margin-inline: auto; padding: clamp(1rem, 3vw, 2rem); }
+    h1 { margin: 0 0 .25rem; font-size: 1.5rem; }
+    h2, legend { margin: 0; font-size: 1rem; font-weight: 650; }
+    p { margin: 0; }
+    .hint { color: var(--astrbot-color-text-secondary, CanvasText); font-size: .875rem; }
+    .stack { display: grid; gap: 1rem; }
+    .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: .75rem; }
+    .field { display: grid; gap: .25rem; min-inline-size: 0; }
+    .bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; }
+    form { margin-block-start: 1.25rem; }
+    fieldset { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
+    .group, .rule { border: 1px solid var(--line); border-radius: .5rem; }
+    .group { background: var(--astrbot-color-card, Canvas); }
+    .group > summary { cursor: pointer; min-block-size: 3rem; padding: .75rem 1rem; font-weight: 650; overflow-wrap: anywhere; }
+    .group-body, .rule { padding: 1rem; }
+    .group-body { border-block-start: 1px solid var(--line); }
+    .rule legend { padding-inline: .25rem; }
+    .word-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; }
+    :root { --line: color-mix(in srgb, currentColor 32%, transparent); --accent: var(--astrbot-color-primary, #5845b8); }
+    button, select, input { font: inherit; color: inherit; }
+    button, select, input[type="text"] { min-block-size: 3rem; border: 1px solid var(--line); border-radius: .375rem; background: transparent; }
+    select, input[type="text"] { inline-size: 100%; padding: .5rem .625rem; }
+    button { padding: .5rem .875rem; cursor: pointer; }
+    button:hover:not(:disabled) { background-color: color-mix(in srgb, currentColor 8%, transparent); }
+    button:disabled { cursor: default; opacity: .6; }
+    .primary { background: var(--accent); border-color: var(--accent); color: var(--astrbot-color-on-primary, white); }
+    .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 90%, black); }
+    .switch { display: flex; align-items: center; gap: .5rem; min-block-size: 3rem; }
+    .switch input { inline-size: 1.2rem; block-size: 1.2rem; margin: 0; accent-color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .status { min-block-size: 1.5rem; overflow-wrap: anywhere; }
+    .status[data-error="true"] { color: var(--astrbot-color-error, #c02c2c); }
+  </style>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>群配置</h1>
+    <p class="hint">为每个群设置 Java / 基岩默认地址和该群的查询关键词.</p>
+    <noscript><p>此编辑器需要启用 JavaScript.</p></noscript>
+    <form id="settings" class="stack">
+      <fieldset id="controls" class="stack" disabled>
+        <legend hidden>按群配置</legend>
+        <label class="switch">
+          <input type="checkbox" role="switch" name="enabled" id="enabled" aria-controls="group-editor">
+          启用按群配置
+        </label>
+        <section id="group-editor" class="stack" hidden>
+          <div class="bar">
+            <h2>群配置列表</h2>
+            <button type="button" id="add-group">添加群配置</button>
+          </div>
+          <p class="hint" id="group-hint">下拉框只显示 AstrBot 已识别的群. 找不到目标群时, 在群里发一条能唤醒机器人的消息, 再重新打开此页面.</p>
+          <p class="hint" id="empty-groups">还没有群配置.</p>
+          <div class="stack" id="groups"></div>
+        </section>
+        <div class="bar">
+          <button class="primary" type="submit" id="save">保存群配置</button>
+        </div>
+      </fieldset>
+      <p class="status" id="status" role="status" tabindex="-1">正在读取群配置...</p>
+    </form>
+  </main>
+
+  <template id="group-template">
+    <details class="group" open>
+      <summary>新群配置</summary>
+      <div class="group-body stack">
+        <label class="field">群聊 <select name="group" aria-describedby="group-hint" required></select></label>
+        <div class="fields">
+          <label class="field">Java 默认地址 <input name="java_server" type="text" spellcheck="false" placeholder="域名或 IP:25565"></label>
+          <label class="field">基岩默认地址 <input name="bedrock_server" type="text" spellcheck="false" placeholder="域名或 IP:19132"></label>
+        </div>
+        <p class="hint">留空表示本群没有该类型的默认地址. Java 代理模式下填写代理入口.</p>
+        <div class="bar">
+          <h2>关键词列表</h2>
+          <button type="button" data-add-rule>添加关键词条目</button>
+        </div>
+        <div class="stack" data-rules></div>
+        <div><button type="button" data-remove-group>移除此群配置</button></div>
+      </div>
+    </details>
+  </template>
+  <template id="rule-template">
+    <fieldset class="rule stack">
+      <legend>关键词条目</legend>
+      <p class="hint">每项填一个词, 不带斜杠或空格. 同群重复时采用第一条有效配置.</p>
+      <div class="stack" data-words></div>
+      <div><button type="button" data-add-word>添加关键词</button></div>
+      <label class="field">服务器类型
+        <select name="edition"><option value="java">Java</option><option value="bedrock">基岩</option></select>
+      </label>
+      <label class="switch"><input type="checkbox" role="switch" name="use_custom_server"> 使用非本群默认地址</label>
+      <label class="field" data-address hidden>查询地址
+        <input name="server" type="text" spellcheck="false" placeholder="域名或 IP:25565">
+      </label>
+      <div><button type="button" data-remove-rule>移除此关键词条目</button></div>
+    </fieldset>
+  </template>
+  <template id="word-template">
+    <div class="word-row">
+      <label class="field">关键词 <input name="keyword" type="text" spellcheck="false" pattern="[^/\s]+" required></label>
+      <button type="button" data-remove-word>移除此词</button>
+    </div>
+  </template>
+</body>
+</html>

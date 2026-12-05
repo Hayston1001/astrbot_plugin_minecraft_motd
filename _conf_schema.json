@@ -1,34 +1,170 @@
 {
     "java_triggers": {
-        "description": "Java 版查询触发词",
         "type": "list",
-        "hint": "每项一个触发词，例如 查服。填写时省略斜杠，词内不能含空格。清空列表可关闭 Java 版查询指令。",
+        "invisible": true,
         "default": ["motd"]
     },
     "bedrock_triggers": {
-        "description": "基岩版查询触发词",
         "type": "list",
-        "hint": "每项一个触发词，例如 查基岩。填写时省略斜杠，词内不能含空格。清空列表可关闭基岩版查询指令。",
+        "invisible": true,
         "default": ["motd-bedrock", "motdb"]
     },
+    "enable_group_defaults": {
+        "description": "启用按群配置",
+        "type": "bool",
+        "hint": "开启后, 只使用各群的关键词和默认地址",
+        "default": false
+    },
     "default_server": {
-        "description": "默认查询的 Minecraft 服务器地址",
         "type": "string",
-        "hint": "设置后, 使用 motd 指令时不带参数将查询此服务器",
+        "invisible": true,
         "default": ""
     },
     "default_port": {
-        "description": "默认服务器端口",
         "type": "int",
-        "hint": "Minecraft Java 版默认端口为 25565, 基岩版为 19132",
+        "invisible": true,
         "default": 25565
+    },
+    "config_v351_migrated": {
+        "type": "bool",
+        "invisible": true,
+        "default": false
+    },
+    "default_java_server": {
+        "description": "Java 默认查询地址",
+        "type": "string",
+        "hint": "填写域名或 IP, 可带端口(默认 25565). 代理模式下填代理入口. 留空表示没有 Java 默认服",
+        "default": "",
+        "condition": {"enable_group_defaults": false}
+    },
+    "default_bedrock_server": {
+        "description": "基岩默认查询地址",
+        "type": "string",
+        "hint": "填写域名或 IP, 可带端口(默认 19132). 留空表示没有基岩默认服",
+        "default": "",
+        "condition": {"enable_group_defaults": false}
+    },
+    "group_default_servers": {
+        "description": "群配置列表",
+        "type": "template_list",
+        "hint": "每个群添加一项并设置默认服务器. 会话白名单仍然生效",
+        "default": [],
+        "condition": {"enable_group_defaults": true},
+        "templates": {
+            "group": {
+                "name": "群配置",
+                "display_item": "group",
+                "items": {
+                    "group": {
+                        "description": "群聊",
+                        "type": "string",
+                        "hint": "从 AstrBot 已识别的群聊中选择. 找不到目标群时, 在群里发一条能唤醒机器人的消息, 再重新打开配置页",
+                        "default": "",
+                        "options": []
+                    },
+                    "java_server": {
+                        "description": "Java 版默认地址",
+                        "type": "string",
+                        "hint": "填写域名或 IP, 可带端口(默认 25565). 代理模式下填代理入口. 留空表示本群没有 Java 默认地址",
+                        "default": ""
+                    },
+                    "bedrock_server": {
+                        "description": "基岩版默认地址",
+                        "type": "string",
+                        "hint": "填写域名或 IP, 可带端口(默认 19132). 留空表示本群没有基岩默认地址",
+                        "default": ""
+                    }
+                }
+            }
+        }
+    },
+    "keyword_routes": {
+        "description": "关键词列表",
+        "type": "template_list",
+        "hint": "每条可填多个词, 默认查询对应服务器类型的默认服. 重复配置同一个词时, 采用第一条有效配置",
+        "default": [],
+        "condition": {"enable_group_defaults": false},
+        "templates": {
+            "keyword": {
+                "name": "查询关键词",
+                "items": {
+                    "keywords": {
+                        "description": "关键词",
+                        "type": "list",
+                        "hint": "每项填一个词, 如 服务器1 和 服1 各填一项. 填写时不带斜杠或空格",
+                        "default": []
+                    },
+                    "edition": {
+                        "description": "服务器类型",
+                        "type": "string",
+                        "options": ["java", "bedrock"],
+                        "labels": ["Java 版", "基岩版"],
+                        "default": "java"
+                    },
+                    "use_custom_server": {
+                        "description": "使用非默认地址",
+                        "type": "bool",
+                        "hint": "开启后使用下方的查询地址. 关闭时使用所选服务器类型的默认地址",
+                        "default": false
+                    },
+                    "server": {
+                        "description": "查询地址",
+                        "type": "string",
+                        "hint": "填写域名或 IP. 省略端口时 Java 版用 25565, 基岩版用 19132. 地址无效时该条关键词不生效",
+                        "default": "",
+                        "condition": {"use_custom_server": true}
+                    }
+                }
+            }
+        }
+    },
+    "group_query_keywords": {
+        "description": "群查询关键词",
+        "type": "template_list",
+        "hint": "每条为一个群配置一组关键词, 同一个群可添加多条. 关键词只在所选群生效",
+        "default": [],
+        "condition": {"enable_group_defaults": true},
+        "templates": {
+            "keyword": {
+                "name": "群查询关键词",
+                "display_item": "server",
+                "items": {
+                    "group": {
+                        "description": "群聊",
+                        "type": "string",
+                        "hint": "从 AstrBot 已识别的群聊中选择. 找不到目标群时, 在群里发一条能唤醒机器人的消息, 再重新打开配置页",
+                        "default": "",
+                        "options": []
+                    },
+                    "keywords": {
+                        "description": "关键词",
+                        "type": "list",
+                        "hint": "每项填一个词, 可填多个. 填写时不带斜杠或空格",
+                        "default": []
+                    },
+                    "edition": {
+                        "description": "服务器类型",
+                        "type": "string",
+                        "options": ["java", "bedrock"],
+                        "labels": ["Java 版", "基岩版"],
+                        "default": "java"
+                    },
+                    "server": {
+                        "description": "查询地址",
+                        "type": "string",
+                        "hint": "留空时使用本群对应版本的默认服. 也可填写域名或 IP, 省略端口时 Java 版用 25565, 基岩版用 19132",
+                        "default": ""
+                    }
+                }
+            }
+        }
     },
     "query_type": {
         "description": "查询类型",
         "type": "string",
         "options": ["normal", "proxy"],
         "default": "normal",
-        "hint": "normal: 直接查询单个服务器; proxy: 查询Velocity代理及其子服"
+        "hint": "normal: 查询单个服务器. proxy: Java 查询代理入口及子服, 子服地址由下面的代理设置决定. 基岩仍直接查询. 全局查询和按群查询共用此设置"
     },
     "proxy_query_method": {
         "description": "代理查询方式",
@@ -53,22 +189,21 @@
         "condition": {"query_type": "proxy", "proxy_query_method": "direct"}
     },
     "enable_all_sessions": {
-        "description": "对所有会话生效",
+        "description": "跳过会话白名单",
         "type": "bool",
-        "hint": "所有群聊和私聊都可以使用此插件",
+        "hint": "按群配置时仍须匹配本群关键词, 私聊不触发查询",
         "default": true
     },
     "enabled_sessions": {
         "description": "允许使用插件的会话列表",
         "type": "list",
-        "hint": "当[对所有会话生效]关闭时, 只有这些会话可以使用插件. 会话ID格式: 平台名:消息类型:ID",
+        "hint": "关闭[跳过会话白名单]后, 两种配置模式都只允许名单内的会话查询. 填写 /sid 返回的完整会话 ID",
         "default": [],
         "condition": {"enable_all_sessions": false}
     },
     "admin_only_config": {
-        "description": "仅管理员可修改配置",
         "type": "bool",
-        "hint": "仅 AstrBot 平台配置中的管理员才能使用 motd-config 指令",
+        "invisible": true,
         "default": true
     },
     "query_timeout": {
@@ -80,7 +215,7 @@
     "use_api": {
         "description": "API 失败回退",
         "type": "bool",
-        "hint": "直连失败后兜底: 回退调用 mcstatus.io API",
+        "hint": "仅用于 Java 版直连失败时, 回退调用 mcstatus.io API",
         "default": true
     },
     "output_mode": {

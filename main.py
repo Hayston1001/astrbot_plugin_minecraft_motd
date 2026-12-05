@@ -18,14 +18,21 @@ import threading
 import http.client
 from pathlib import Path
 import asyncio
+from collections.abc import Iterator
 from urllib.parse import quote
 import aiohttp
 from typing import Optional, Dict, Any, Tuple, List
 
 from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.platform import MessageType
 from astrbot.api.star import Context, Star, StarTools, register
 from astrbot.api import logger, AstrBotConfig
 import astrbot.api.message_components as Comp
+
+try:
+    from astrbot.api import web as astrbot_web
+except ImportError:
+    astrbot_web = None
 
 
 # Java 版标准端口
@@ -49,6 +56,7 @@ if PLUGIN_VERSION == "0.0.0":
 # 基岩版标准端口
 BEDROCK_DEFAULT_PORT = 19132
 
+_GLOBAL_DEFAULT_SERVER_FIELDS = {True: "default_java_server", False: "default_bedrock_server"}
 _DEFAULT_JAVA_TRIGGERS = ("motd",)
 _DEFAULT_BEDROCK_TRIGGERS = ("motd-bedrock", "motdb")
 _DEFAULT_QUERY_TRIGGERS = {
@@ -2525,17 +2533,270 @@ class MOTDPlugin(Star):
         # 发送闸门: 串行化「渲染+发送」段, 群聊多人同时查询时不再叠加渲染/上传开销(渲染失败有文本回退, 不会永久占用)
         self._send_semaphore = asyncio.Semaphore(1)
         self._avatar_preheat_task: Optional[asyncio.Task] = None  # 启动预热任务(on_astrbot_loaded 调度, terminate 取消)
+        self._known_groups: dict[str, str] = {}
+        self._group_catalog_ready = False
+        self._group_save_task: asyncio.Task | None = None
         self._load_config()
         logger.info(f"[MOTD] 插件初始化完成, 版本 {PLUGIN_VERSION}")
+
+    async def initialize(self):
+        try:
+            saved_groups = await self.get_kv_data("known_groups", {})
+            if isinstance(saved_groups, dict):
+                self._known_groups.update({
+                    group: name for group, name in saved_groups.items()
+                    if self._parse_group_selection(group) and isinstance(name, str)
+                })
+            await self._load_astrbot_group_names()
+        except Exception as e:
+            logger.warning(f"[MOTD] 读取已知群聊失败: {e}")
+        self._refresh_group_options()
+        self._group_catalog_ready = True
+        if astrbot_web is not None and (Path(__file__).parent / "views" / "群配置" / "index.html").is_file():
+            schema = self.config.schema
+            schema["group_default_servers"]["invisible"] = True
+            schema["group_query_keywords"]["invisible"] = True
+            schema["enable_group_defaults"]["hint"] = "启用后, 请前往插件页面进行后续配置"
+            path = "/astrbot_plugin_minecraft_motd/group-settings"
+            self.context.register_web_api(path, self._get_group_settings, ["GET"], "读取群配置")
+            self.context.register_web_api(path, self._save_group_settings, ["POST"], "保存群配置")
+
+    async def _load_astrbot_group_names(self):
+        db = self.context.get_db()
+        get_aliases = getattr(db, "get_umo_aliases", None)
+        if get_aliases is None:
+            return
+        platforms = {
+            platform.get("id"): platform.get("type")
+            for platform in self.context.get_config().get("platform", [])
+        }
+        for alias in await get_aliases():
+            group_key = self._parse_group_selection(alias.umo)
+            if group_key is None:
+                continue
+            bot, session_id = group_key
+            platform = platforms.get(bot)
+            if platform in ("aiocqhttp", "qq_official", "qq_official_webhook"):
+                # QQ 隔离会话使用 发送者ID_群ID. 只移除能核实的发送者前缀.
+                sender = alias.creator_sender_id
+                prefix = f"{sender}_" if sender else ""
+                if prefix and session_id.startswith(prefix) and len(session_id) > len(prefix):
+                    group_id = session_id[len(prefix):]
+                elif "_" in session_id:
+                    continue
+                else:
+                    group_id = session_id
+            elif platform in ("telegram", "discord"):
+                group_id = session_id
+            else:
+                # 其他适配器靠真实消息发现群, 避免把隔离会话 ID 当作群 ID.
+                continue
+            group = self._group_selection(bot, group_id)
+            name = (alias.user_alias or alias.auto_name or "").strip()
+            if name:
+                self._known_groups[group] = name
+            else:
+                self._known_groups.setdefault(group, "")
+
+    @staticmethod
+    def _group_selection(platform_id: str, group_id: str) -> str:
+        return f"{platform_id}:{MessageType.GROUP_MESSAGE.value}:{group_id}"
+
+    @staticmethod
+    def _parse_group_selection(value: Any) -> tuple[str, str] | None:
+        if isinstance(value, str):
+            fields = value.split(":", 2)
+            if len(fields) == 3 and fields[0] and fields[2] and fields[1] == MessageType.GROUP_MESSAGE.value:
+                return fields[0], fields[2]
+        return None
+
+    def _group_choices(self) -> list[tuple[str, str]]:
+        groups = self._known_groups.copy()
+        for field in ("group_default_servers", "group_query_keywords"):
+            entries = self.config.get(field, [])
+            if isinstance(entries, list):
+                for entry in entries:
+                    if isinstance(entry, dict) and self._parse_group_selection(entry.get("group")):
+                        groups.setdefault(entry["group"], "")
+        choices = []
+        for group, name in groups.items():
+            bot, _, group_id = group.split(":", 2)
+            label = f"{name} ({bot}, {group_id})" if name else f"群 {group_id} ({bot})"
+            choices.append((group, label))
+        choices.sort(key=lambda item: (item[1].casefold(), item[0]))
+        return choices
+
+    def _refresh_group_options(self):
+        schema = getattr(self.config, "schema", None)
+        if not isinstance(schema, dict):
+            return
+        choices = self._group_choices()
+        for field, template in (("group_default_servers", "group"), ("group_query_keywords", "keyword")):
+            picker = schema.get(field, {}).get("templates", {}).get(template, {}).get("items", {}).get("group")
+            if picker is not None:
+                picker["options"] = [value for value, _ in choices]
+                picker["labels"] = [label for _, label in choices]
+
+    def _group_settings_revision(self) -> str:
+        settings = [self.config.get(key) for key in ("enable_group_defaults", "group_default_servers", "group_query_keywords")]
+        return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+    def _group_settings_data(self) -> dict:
+        groups = {}
+        for field in ("group_default_servers", "group_query_keywords"):
+            for group_key, entry, _ in self._iter_group_entries(field):
+                group = self._group_selection(*group_key)
+                settings = groups.setdefault(group, {
+                    "group": group, "java_server": "", "bedrock_server": "",
+                    "keyword_routes": [],
+                })
+                if field == "group_default_servers":
+                    for key in ("java_server", "bedrock_server"):
+                        if entry.get(key):
+                            settings[key] = entry[key]
+                    rules = entry.get("keyword_routes", [])
+                else:
+                    rules = [entry]
+                if not isinstance(rules, list):
+                    continue
+                for rule in rules:
+                    if not isinstance(rule, dict):
+                        continue
+                    address = rule.get("server", "")
+                    settings["keyword_routes"].append({
+                        "keywords": rule.get("keywords", []),
+                        "edition": rule.get("edition", "java"),
+                        "server": address,
+                        "use_custom_server": rule.get("use_custom_server", field == "group_query_keywords" and bool(address)) is True,
+                    })
+        return {
+            "enabled": self.config.get("enable_group_defaults", False) is True,
+            "choices": [{"value": value, "label": label} for value, label in self._group_choices()],
+            "groups": list(groups.values()),
+            "revision": self._group_settings_revision(),
+        }
+
+    async def _get_group_settings(self):
+        return astrbot_web.json_response(self._group_settings_data())
+
+    def _validate_group_settings(self, groups: Any) -> list[dict]:
+        if not isinstance(groups, list):
+            raise ValueError("群配置应为列表.")
+        choices = dict(self._group_choices())
+        seen_groups = set()
+        result = []
+        for index, entry in enumerate(groups, start=1):
+            label = f"第 {index} 个群配置"
+            if not isinstance(entry, dict) or not isinstance(entry.get("group"), str) or entry["group"] not in choices:
+                raise ValueError(f"{label}: 请选择群聊.")
+            group = entry["group"]
+            if group in seen_groups:
+                raise ValueError(f"{label}: 同一个群只能添加一次.")
+            seen_groups.add(group)
+            settings = {"__template_key": "group", "group": group, "keyword_routes": []}
+            for field, name, is_java in (("java_server", "Java", True), ("bedrock_server", "基岩", False)):
+                address = entry.get(field, "")
+                if not isinstance(address, str) or (address.strip() and self._parse_configured_server(address, is_java, label) is None):
+                    raise ValueError(f"{label}: {name} 默认地址无效.")
+                settings[field] = address.strip()
+            rules = entry.get("keyword_routes", [])
+            if not isinstance(rules, list):
+                raise ValueError(f"{label}: 关键词配置应为列表.")
+            for number, rule in enumerate(rules, start=1):
+                rule_label = f"{label}的第 {number} 条关键词"
+                if not isinstance(rule, dict) or rule.get("edition") not in ("java", "bedrock"):
+                    raise ValueError(f"{rule_label}: 请选择服务器类型.")
+                is_java = rule["edition"] == "java"
+                keywords = rule.get("keywords")
+                if not isinstance(keywords, list) or not keywords or any(
+                    self._normalize_query_trigger(word, is_java, rule_label) is None for word in keywords
+                ):
+                    raise ValueError(f"{rule_label}: 请输入有效关键词, 不含空格或斜杠, 并检查内置词的服务器类型.")
+                address = rule.get("server", "")
+                custom = rule.get("use_custom_server") is True
+                if not isinstance(address, str) or (custom and self._parse_configured_server(address, is_java, rule_label) is None):
+                    raise ValueError(f"{rule_label}: 请填写有效的查询地址.")
+                settings["keyword_routes"].append({
+                    "keywords": [word.strip() for word in keywords],
+                    "edition": rule["edition"],
+                    "use_custom_server": custom,
+                    "server": address.strip(),
+                })
+            result.append(settings)
+        return result
+
+    async def _save_group_settings(self):
+        payload = await astrbot_web.request.json(default=None)
+        if not isinstance(payload, dict) or type(payload.get("enabled")) is not bool:
+            return astrbot_web.error_response("群配置格式无效.")
+        if payload.get("revision") != self._group_settings_revision():
+            return astrbot_web.error_response("群配置已在别处修改, 请重新打开页面后再编辑.", status_code=409)
+        updates = {"enable_group_defaults": payload["enabled"]}
+        if payload["enabled"]:
+            try:
+                updates["group_default_servers"] = self._validate_group_settings(payload.get("groups"))
+            except ValueError as e:
+                return astrbot_web.error_response(str(e))
+            updates["group_query_keywords"] = []
+        try:
+            self._save_config_updates(updates)
+        except Exception:
+            logger.exception("[MOTD] 保存群配置失败")
+            return astrbot_web.error_response("群配置写入失败.", status_code=500)
+        self._load_config()
+        return astrbot_web.json_response(self._group_settings_data())
+
+    def _remember_group(self, event: AstrMessageEvent):
+        if not self._group_catalog_ready or event.get_message_type() != MessageType.GROUP_MESSAGE:
+            return
+        group_id = event.get_group_id()
+        platform_id = event.get_platform_id()
+        if not group_id or not platform_id:
+            return
+        group = self._group_selection(platform_id, str(group_id))
+        info = getattr(event.message_obj, "group", None)
+        name = str(getattr(info, "group_name", None) or "").strip()
+        old_name = self._known_groups.get(group)
+        if old_name is not None and (old_name == name or not name):
+            return
+        self._known_groups[group] = name
+        self._refresh_group_options()
+        if self._group_save_task is None or self._group_save_task.done():
+            self._group_save_task = asyncio.create_task(self._save_known_groups())
+
+    async def _save_known_groups(self):
+        try:
+            while True:
+                snapshot = self._known_groups.copy()
+                await self.put_kv_data("known_groups", snapshot)
+                if self._known_groups == snapshot:
+                    return
+        except Exception as e:
+            logger.warning(f"[MOTD] 保存已知群聊失败: {e}")
     
     def _load_config(self):
         """加载插件配置"""
-        self.default_server = self.config.get("default_server", "")
-        self.default_port = self.config.get("default_port", JAVA_DEFAULT_PORT)
-        self.query_triggers = self._load_query_triggers()
+        self.enable_group_config = self.config.get("enable_group_defaults", False) is True
+        global_defaults, global_keywords = self._migrate_v351_query_config()
+        self.global_default_servers: dict[bool, tuple[str, int]] = {}
+        self.group_default_servers: dict[tuple[str, str, bool], tuple[str, int]] = {}
+        self.keyword_routes: dict[tuple[str, str] | None, dict[str, tuple[bool, tuple[str, int] | None]]] = {}
+        if self.enable_group_config:
+            self._load_group_config()
+            group_keywords = self.config.get("group_query_keywords", [])
+            if isinstance(group_keywords, list):
+                self._load_keyword_routes(group_keywords, group=True)
+        else:
+            for is_java, field in _GLOBAL_DEFAULT_SERVER_FIELDS.items():
+                address = global_defaults[field]
+                if isinstance(address, str) and not address.strip():
+                    continue
+                target = self._parse_configured_server(address, is_java, field)
+                if target is not None:
+                    self.global_default_servers[is_java] = target
+            self._load_keyword_routes(global_keywords)
         self.enabled_sessions = self.config.get("enabled_sessions", [])
         self.enable_all_sessions = self.config.get("enable_all_sessions", True)
-        self.admin_only_config = self.config.get("admin_only_config", True)
         self.query_timeout = self.config.get("query_timeout", 5)
         self.use_api = self.config.get("use_api", True)
 
@@ -2570,29 +2831,201 @@ class MOTDPlugin(Star):
         self.sub_servers_config = self.config.get("sub_servers", "")
 
         # 完整配置摘要由 on_astrbot_loaded 统一输出一行 INFO, 此处仅 DEBUG 留档(避免启动横幅重复刷屏)
-        logger.debug(f"[MOTD] 配置加载: default_server='{self.default_server}', port={self.default_port}, "
+        logger.debug(f"[MOTD] 配置加载: 按群配置={'开' if self.enable_group_config else '关'}, "
                      f"查询类型={self.query_type}, 代理方式={self.proxy_query_method}, API回退={'开' if self.use_api else '关'}")
     
-    def _load_query_triggers(self) -> dict[str, bool]:
-        """将有效触发词映射到查询版本，True 为 Java 版。"""
-        triggers = {}
-        for key, defaults, is_java in (
-            ("java_triggers", _DEFAULT_JAVA_TRIGGERS, True),
-            ("bedrock_triggers", _DEFAULT_BEDROCK_TRIGGERS, False),
+    def _iter_group_entries(self, field: str) -> Iterator[tuple[tuple[str, str], dict, str]]:
+        entries = self.config.get(field, [])
+        if not isinstance(entries, list):
+            logger.warning(f"[MOTD] {field} 配置应为列表, 已忽略")
+            return
+
+        for index, entry in enumerate(entries, start=1):
+            label = f"{field} 第 {index} 项"
+            if not isinstance(entry, dict):
+                logger.warning(f"[MOTD] {label} 配置无效, 已忽略")
+                continue
+            group_key = self._read_group_key(entry, label)
+            if group_key is not None:
+                yield group_key, entry, label
+
+    def _read_group_key(self, entry: dict, label: str) -> tuple[str, str] | None:
+        group_key = self._parse_group_selection(entry.get("group"))
+        if group_key is None:
+            logger.warning(f"[MOTD] {label} 未选择有效的群聊, 已忽略")
+        return group_key
+
+    def _parse_configured_server(self, address: Any, is_java: bool, label: str) -> tuple[str, int] | None:
+        if isinstance(address, str):
+            address = address.strip()
+            if address.startswith("[") and address.endswith("]"):
+                address = address[1:-1]
+            if address and not re.search(r"[\s/]", address):
+                try:
+                    host, port = self._parse_server_address(address, is_java=is_java, strict_port=True)
+                except ValueError:
+                    pass
+                else:
+                    if host and 1 <= port <= 65535:
+                        return host, port
+        logger.warning(f"[MOTD] {label} 的服务器地址无效, 已忽略")
+        return None
+
+    def _load_group_config(self) -> None:
+        for group_key, entry, label in self._iter_group_entries("group_default_servers"):
+            for field, is_java in (("java_server", True), ("bedrock_server", False)):
+                address = entry.get(field, "")
+                if isinstance(address, str) and not address.strip():
+                    continue
+                target = self._parse_configured_server(address, is_java, f"{label} 的 {field}")
+                if target is not None:
+                    self.group_default_servers[(*group_key, is_java)] = target
+            rules = entry.get("keyword_routes", [])
+            if isinstance(rules, list):
+                self._load_keyword_routes(rules, group_key=group_key)
+
+    def _migrate_v351_query_config(self) -> tuple[dict[str, Any], list]:
+        defaults = {field: self.config.get(field, "") for field in _GLOBAL_DEFAULT_SERVER_FIELDS.values()}
+        configured = self.config.get("keyword_routes", [])
+        routes = configured if isinstance(configured, list) else []
+        if self.config.get("config_v351_migrated") is True:
+            return defaults, routes
+
+        if not any(defaults.values()):
+            host = self.config.get("default_server", "")
+            port = self.config.get("default_port", JAVA_DEFAULT_PORT)
+            if isinstance(host, str) and host.strip() and type(port) is int and 1 <= port <= 65535:
+                defaults = dict.fromkeys(defaults, self._format_address(host.strip(), port))
+        if not routes:
+            routes = self._v351_keyword_entries()
+
+        try:
+            self._save_config_updates({
+                **defaults,
+                "keyword_routes": routes,
+                "config_v351_migrated": True,
+            })
+        except Exception as e:
+            logger.error(f"[MOTD] 保存 v3.5.1 查询配置迁移失败: {e}", exc_info=True)
+        return defaults, routes
+
+    def _save_config_updates(self, updates: dict):
+        previous = {key: self.config[key] for key in updates if key in self.config}
+        self.config.update(updates)
+        try:
+            self.config.save_config()
+        except Exception:
+            for key in updates.keys() - previous.keys():
+                self.config.pop(key)
+            self.config.update(previous)
+            raise
+
+    def _load_keyword_routes(
+        self, entries: list, *, group: bool = False, group_key: tuple[str, str] | None = None,
+    ) -> None:
+        field = "群配置的关键词" if group_key is not None else "group_query_keywords" if group else "keyword_routes"
+        for index, entry in enumerate(entries, start=1):
+            label = f"{field} 第 {index} 项"
+            if not isinstance(entry, dict):
+                logger.warning(f"[MOTD] {label} 配置无效, 已忽略")
+                continue
+            key = group_key
+            if group:
+                key = self._read_group_key(entry, label)
+                if key is None:
+                    continue
+            edition = entry.get("edition", "java")
+            if edition not in ("java", "bedrock"):
+                logger.warning(f"[MOTD] {label} 的服务器类型无效, 已忽略")
+                continue
+            words = entry.get("keywords")
+            if not isinstance(words, list) or not words:
+                logger.warning(f"[MOTD] {label} 未填写关键词, 已忽略")
+                continue
+            is_java = edition == "java"
+            address = entry.get("server", "")
+            target = None
+            # 原生群关键词表单以地址是否留空来选择查询目标.
+            custom = group and (not isinstance(address, str) or bool(address.strip()))
+            if entry.get("use_custom_server", custom) is True:
+                target = self._parse_configured_server(address, is_java, label)
+                if target is None:
+                    continue
+
+            routes = self.keyword_routes.setdefault(key, {})
+            route = (is_java, target)
+            for word in words:
+                trigger = self._normalize_query_trigger(word, is_java, label)
+                if trigger is None:
+                    continue
+                if routes.setdefault(trigger, route) != route:
+                    logger.warning(f"[MOTD] {label} 的关键词 {trigger!r} 重复, 保留第一条有效配置")
+
+    def _get_group_key(self, event: AstrMessageEvent) -> tuple[str, str] | None:
+        if not self.enable_group_config or event.get_message_type() != MessageType.GROUP_MESSAGE:
+            return None
+        # 隔离对话可能改写 session_id, 原始群 ID 不受影响.
+        group_id = event.get_group_id()
+        if group_id:
+            return event.get_platform_id(), str(group_id)
+        return None
+
+    def _get_default_target(self, event: AstrMessageEvent, is_java: bool) -> tuple[str, int] | None:
+        if self.enable_group_config:
+            group_key = self._get_group_key(event)
+            return self.group_default_servers.get((*group_key, is_java)) if group_key is not None else None
+        return self.global_default_servers.get(is_java)
+
+    @staticmethod
+    def _format_address(host: str, port: int) -> str:
+        return f"[{host.strip('[]')}]:{port}" if ":" in host else f"{host}:{port}"
+
+    @staticmethod
+    def _normalize_query_trigger(word: Any, is_java: bool, label: str) -> str | None:
+        trigger = word.strip().lower() if isinstance(word, str) else ""
+        if not re.fullmatch(r"[^\s/]+", trigger) or trigger in _ADMIN_TRIGGERS:
+            logger.warning(f"[MOTD] {label} 中有无效触发词, 已忽略: {word!r}")
+            return None
+        if _DEFAULT_QUERY_TRIGGERS.get(trigger, is_java) != is_java:
+            logger.warning(f"[MOTD] {label} 中的内置触发词服务器类型不符, 已忽略: {word!r}")
+            return None
+        return trigger
+
+    def _v351_keyword_entries(self) -> list[dict]:
+        entries = []
+        seen = set()
+        for key, defaults, edition in (
+            ("java_triggers", _DEFAULT_JAVA_TRIGGERS, "java"),
+            ("bedrock_triggers", _DEFAULT_BEDROCK_TRIGGERS, "bedrock"),
         ):
             configured = self.config.get(key)
             words = configured if isinstance(configured, list) else defaults
+            keywords = []
             for word in words:
-                trigger = word.strip().lower() if isinstance(word, str) else ""
-                if not re.fullmatch(r"[^\s/]+", trigger) or trigger in _ADMIN_TRIGGERS:
-                    logger.warning(f"[MOTD] {key} 中有无效触发词，已忽略: {word!r}")
-                    continue
-                existing_edition = _DEFAULT_QUERY_TRIGGERS.get(trigger, triggers.get(trigger, is_java))
-                if existing_edition != is_java:
-                    logger.warning(f"[MOTD] {key} 中的触发词与另一版本冲突，已忽略: {word!r}")
-                    continue
-                triggers[trigger] = is_java
-        return triggers
+                trigger = self._normalize_query_trigger(word, edition == "java", key)
+                if trigger is not None and trigger not in seen:
+                    seen.add(trigger)
+                    keywords.append(word.strip())
+            if keywords:
+                entries.append({
+                    "__template_key": "keyword",
+                    "edition": edition,
+                    "keywords": keywords,
+                    "use_custom_server": False,
+                    "server": "",
+                })
+        return entries
+
+    async def _query_by_trigger(self, event: AstrMessageEvent, trigger: str, server: str) -> bool:
+        group_key = self._get_group_key(event)
+        if self.enable_group_config and group_key is None:
+            return False
+        route = self.keyword_routes.get(group_key, {}).get(trigger)
+        if route is None:
+            return False
+        is_java, keyword_target = route
+        await self._do_motd_query(event, server, is_java=is_java, keyword_target=keyword_target)
+        return True
 
     def _is_admin(self, event: AstrMessageEvent) -> bool:
         """检查用户是否为管理员"""
@@ -2631,7 +3064,7 @@ class MOTDPlugin(Star):
             pass
         return False
 
-    def _parse_server_address(self, address: str, is_java: bool = True) -> tuple:
+    def _parse_server_address(self, address: str, is_java: bool = True, *, strict_port: bool = False) -> tuple[str, int]:
         """
         解析服务器地址和端口
         如果用户指定了地址但不带端口, 使用标准端口(Java 25565 / 基岩 19132)
@@ -2644,6 +3077,8 @@ class MOTDPlugin(Star):
             try:
                 port = int(port_str)
             except ValueError:
+                if strict_port:
+                    raise
                 port = JAVA_DEFAULT_PORT if is_java else BEDROCK_DEFAULT_PORT
             host = host.strip('[]')
         else:
@@ -3056,7 +3491,10 @@ class MOTDPlugin(Star):
             ctx["footer_text"] = self._build_footer_text(result, ctx)
             return ctx
 
-    async def _do_motd_query(self, event: AstrMessageEvent, server: str = "", is_java: bool = True):
+    async def _do_motd_query(
+        self, event: AstrMessageEvent, server: str = "", is_java: bool = True,
+        *, keyword_target: tuple[str, int] | None = None,
+    ):
         """执行 MOTD 查询的核心逻辑"""
         logger.info(f"[MOTD] 开始查询: server='{server}', is_java={is_java}, 超时={self.query_timeout}s, 会话={event.unified_msg_origin}")
 
@@ -3065,28 +3503,30 @@ class MOTDPlugin(Star):
             logger.info("[MOTD] 会话不在白名单中")
             return
 
-        # 代理服务器查询模式
-        if self.query_type == "proxy" and is_java:
-            await self._do_proxy_query(event, server)
-            return
-
-        # 确定查询的服务器
-        if not server or server.strip() == "":
-            # 使用默认服务器
-            if not self.default_server:
-                await event.send(self._plain_chain(event,
-                    f"{self._emoji(event, 'fail')} 未设置默认服务器\n"
-                    "请在查询触发词后加空格和服务器地址（可带端口）\n"
-                    "或联系管理员使用 /motdconfig default <地址:端口> 设置"
-                ))
-                return
-            server = self.default_server
-            port = self.default_port
-            logger.debug(f"[MOTD] 使用默认服务器: {server}:{port}")
+        is_proxy = self.query_type == "proxy" and is_java
+        if server and server.strip():
+            target = self._parse_server_address(server.strip(), is_java=is_java)
         else:
-            # 用户指定了服务器, 解析地址和端口
-            server, port = self._parse_server_address(server.strip(), is_java=is_java)
-            logger.debug(f"[MOTD] 使用指定服务器: {server}:{port}")
+            target = keyword_target or self._get_default_target(event, is_java)
+        if target is None:
+            server_label = "代理服务器" if is_proxy else "服务器"
+            edition = "Java" if is_java else "基岩"
+            config_help = (
+                f"或联系管理员在插件页面设置本群{edition}默认地址"
+                if self.enable_group_config else
+                f"或联系管理员在插件配置中设置{edition}默认查询地址"
+            )
+            await event.send(self._plain_chain(event,
+                f"{self._emoji(event, 'fail')} 未设置默认服务器\n"
+                f"请在查询触发词后加空格和{server_label}地址(可带端口)\n"
+                f"{config_help}"
+            ))
+            return
+        server, port = target
+        logger.debug(f"[MOTD] 查询目标: {server}:{port}")
+        if is_proxy:
+            await self._do_proxy_query(event, server, port)
+            return
 
         server_address = f"{server}:{port}"
 
@@ -3162,25 +3602,11 @@ class MOTDPlugin(Star):
 
         await self._send_card_with_fallback(event, MOTD_HTML_TEMPLATE, context, build_text)
         logger.debug("[MOTD] 查询流程完成")
-    async def _do_proxy_query(self, event: AstrMessageEvent, server: str = ""):
+
+    async def _do_proxy_query(self, event: AstrMessageEvent, proxy_host: str, proxy_port: int):
         """执行代理服务器查询"""
-        logger.info(f"[MOTD] 开始代理查询: method={self.proxy_query_method}, server='{server}', 超时={self.query_timeout}s")
-
-        # 确定代理地址(用于显示)
-        if not server or server.strip() == "":
-            if not self.default_server:
-                await event.send(self._plain_chain(event,
-                    f"{self._emoji(event, 'fail')} 未设置默认服务器\n"
-                    "请在查询触发词后加空格和代理服务器地址（可带端口）\n"
-                    "或联系管理员使用 /motdconfig default <地址:端口> 设置"
-                ))
-                return
-            proxy_host = self.default_server
-            proxy_port = self.default_port
-        else:
-            proxy_host, proxy_port = self._parse_server_address(server.strip(), is_java=True)
-
         proxy_address = f"{proxy_host}:{proxy_port}"
+        logger.info(f"[MOTD] 开始代理查询: method={self.proxy_query_method}, server='{proxy_address}', 超时={self.query_timeout}s")
 
         # 发送查询中提示(best-effort: 失败不阻塞主查询流程)
         try:
@@ -3372,6 +3798,7 @@ class MOTDPlugin(Star):
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def on_message(self, event: AstrMessageEvent):
         """处理纯文本触发词与自定义斜杠指令。"""
+        self._remember_group(event)
         message = event.message_str.strip()
         original = (getattr(event.message_obj, "message_str", "") or "").strip()
         candidates = (message,)
@@ -3388,44 +3815,27 @@ class MOTDPlugin(Star):
             if trigger in _DEFAULT_QUERY_TRIGGERS and (is_slash_message or candidate.startswith("/")):
                 # 内置斜杠命令由 AstrBot 的指令处理器负责，避免重复查询。
                 return
-            is_java = self.query_triggers.get(trigger)
-            if is_java is None:
-                continue
-
             server = match[2].strip() if match[2] else ""
-            logger.debug(f"[MOTD] 匹配到查询触发词: {candidate}")
-            await self._do_motd_query(event, server, is_java=is_java)
-            return
+            if await self._query_by_trigger(event, trigger, server):
+                return
 
     @filter.command("motd")
     async def motd_query_cmd(self, event: AstrMessageEvent, server: str = ""):
         """MOTD 查询指令(带斜杠前缀)"""
-        # 审计 F011: WakingCheckStage 会剥离唤醒前缀, 斜杠判定须检查消息链首段原始文本
-        if "motd" not in self.query_triggers or not self._is_slash_message(event):
-            return
-        
-        logger.debug(f"[MOTD] 收到 /motd 指令: server='{server}'")
-        await self._do_motd_query(event, server, is_java=True)
+        if self._is_slash_message(event):
+            await self._query_by_trigger(event, "motd", server)
 
     @filter.command("motd-bedrock")
     async def motd_bedrock_query_cmd(self, event: AstrMessageEvent, server: str = ""):
         """基岩版 MOTD 查询指令(带斜杠前缀)"""
-        # 审计 F011: WakingCheckStage 会剥离唤醒前缀, 斜杠判定须检查消息链首段原始文本
-        if "motd-bedrock" not in self.query_triggers or not self._is_slash_message(event):
-            return
-        
-        logger.debug(f"[MOTD] 收到 /motd-bedrock 指令: server='{server}'")
-        await self._do_motd_query(event, server, is_java=False)
+        if self._is_slash_message(event):
+            await self._query_by_trigger(event, "motd-bedrock", server)
 
     @filter.command("motdb")
     async def motdb_query_cmd(self, event: AstrMessageEvent, server: str = ""):
         """基岩版 MOTD 查询指令 motd-bedrock 的短别名(带斜杠前缀)"""
-        # 审计 F011: WakingCheckStage 会剥离唤醒前缀, 斜杠判定须检查消息链首段原始文本
-        if "motdb" not in self.query_triggers or not self._is_slash_message(event):
-            return
-        
-        logger.debug(f"[MOTD] 收到 /motdb 指令: server='{server}'")
-        await self._do_motd_query(event, server, is_java=False)
+        if self._is_slash_message(event):
+            await self._query_by_trigger(event, "motdb", server)
 
     @filter.command("motdr")
     async def motd_refresh_cmd(self, event: AstrMessageEvent):
@@ -3469,12 +3879,19 @@ class MOTDPlugin(Star):
         action = action.lower().strip()
         
         if action == "default":
-            if not value:
-                yield self._plain_chain(event,f"{self._emoji(event, 'fail')} 请提供服务器地址\n用法: /motdconfig default <服务器地址:端口>")
+            if self.enable_group_config:
+                yield self._plain_chain(event, "已启用按群配置, 请在插件页面设置群默认地址")
                 return
-            
-            server, port = self._parse_server_address(value, is_java=True)
-            
+            if not value:
+                yield self._plain_chain(event,f"{self._emoji(event, 'fail')} 请提供 Java 服务器地址\n用法: /motdconfig default <服务器地址:端口>")
+                return
+            target = self._parse_configured_server(value, True, "/motdconfig default")
+            if target is None:
+                yield self._plain_chain(event, f"{self._emoji(event, 'fail')} Java 服务器地址无效")
+                return
+            server, port = target
+            address = self._format_address(server, port)
+
             # 验证服务器是否可连接
             yield self._plain_chain(event, f"{self._emoji(event, 'searching')} 正在验证...")
             
@@ -3489,22 +3906,20 @@ class MOTDPlugin(Star):
             if "error" in result:
                 yield self._plain_chain(event,
                     f"{self._emoji(event, 'fail')} 无法连接到服务器\n"
-                    f"地址: {server}:{port}\n"
+                    f"地址: {address}\n"
                     f"错误: {result['error']}\n"
                     f"请检查地址是否正确, 或服务器是否在线"
                 )
                 return
             
-            # 更新配置
-            self.default_server = server
-            self.default_port = port
-            self.config["default_server"] = server
-            self.config["default_port"] = port
-            
-            # 保存配置
+            # 验证期间可能从 WebUI 切到按群配置.
+            if self.enable_group_config:
+                yield self._plain_chain(event, "已启用按群配置, 请在插件页面设置群默认地址")
+                return
+
             try:
-                self.config.save_config()
-                logger.info(f"[MOTD] 配置已保存: {server}:{port}")
+                self._save_config_updates({_GLOBAL_DEFAULT_SERVER_FIELDS[True]: address})
+                logger.info(f"[MOTD] Java 默认地址已保存: {address}")
             except Exception as e:
                 logger.error(f"[MOTD] 保存配置失败: {e}", exc_info=True)
                 yield self._plain_chain(event,
@@ -3512,36 +3927,54 @@ class MOTDPlugin(Star):
                     f"错误: {e}"
                 )
                 return
-            
+            self.global_default_servers[True] = target
+
             yield self._plain_chain(event,
-                f"{self._emoji(event, 'success')} 默认服务器设置成功\n"
-                f"地址: {server}:{port}\n"
+                f"{self._emoji(event, 'success')} Java 默认服务器设置成功\n"
+                f"地址: {address}\n"
                 f"MOTD: {self._format_motd(result.get('description', '无描述'))}"
             )
         
         elif action == "get":
-            default = f"{self.default_server}:{self.default_port}" if self.default_server else "未设置"
-            sessions = "所有会话" if self.enable_all_sessions else f"{len(self.enabled_sessions)} 个会话"
+            group_info = ""
+            if self.enable_group_config:
+                group_key = self._get_group_key(event)
+                defaults = "🖥️ 默认服务器: 仅按群配置\n"
+                if group_key is not None:
+                    group_info = f"👥 当前群聊: 机器人 ID {group_key[0]}, 群 ID {group_key[1]}\n"
+                    for label, edition in (("Java", True), ("基岩", False)):
+                        target = self.group_default_servers.get((*group_key, edition))
+                        address = self._format_address(*target) if target else "未设置"
+                        defaults += f"  本群{label}默认地址: {address}\n"
+            else:
+                defaults = ""
+                for label, edition in (("Java", True), ("基岩", False)):
+                    target = self.global_default_servers.get(edition)
+                    address = self._format_address(*target) if target else "未设置"
+                    defaults += f"🖥️ {label}默认地址: {address}\n"
+            sessions = "不限(未启用白名单)" if self.enable_all_sessions else f"白名单内 {len(self.enabled_sessions)} 个会话"
             
             yield self._plain_chain(event,
                 f"📋 MOTD 插件配置\n"
                 f"━━━━━━━━━━━━━━━━━━\n"
-                f"🖥️ 默认服务器: {default}\n"
-                f"💬 生效范围: {sessions}\n"
-                f"🔒 仅管理员配置: {'是' if self.admin_only_config else '否'}\n"
+                f"{defaults}"
+                f"{group_info}"
+                f"💬 会话限制: {sessions}\n"
+                f"🔒 配置指令仅限管理员\n"
                 f"⏱️ 查询超时: {self.query_timeout}秒\n"
                 f"📤 输出模式: {'图片卡片' if self.output_mode == 'image' else '纯文本(低配设备)'}\n"
                 f"📐 卡片高度: {'随内容自适应' if self.card_height_mode == 'auto' else '固定(720px)'}\n"
-                f"🌐 API 失败回退: {'是' if self.use_api else '否'}(直连失败时兜底)\n"
+                f"🌐 Java API 失败回退: {'是' if self.use_api else '否'}\n"
                 f"👤 头像预取: {'开启' if self.prefetch_avatars else '关闭'}(刷新周期 {self.avatar_cache_ttl} 小时, 失败负缓存 {'关闭' if self.avatar_neg_cache_ttl <= 0 else f'{self.avatar_neg_cache_ttl} 分钟'})\n"
                 f"🖼️ 图标缓存: 保留最后一次成功获取(/motdr 清空)"
             )
         
         else:
+            default_help = "" if self.enable_group_config else "  default <地址:端口> - 设置 Java 默认服务器\n"
             yield self._plain_chain(event,
                 "❓ 未知操作\n"
                 "可用操作:\n"
-                "  default <地址:端口> - 设置默认服务器\n"
+                f"{default_help}"
                 "  get - 查看当前配置\n"
                 "  缓存刷新请使用 /motdr (清空头像/图标缓存, 立即刷新)"
             )
@@ -3550,11 +3983,15 @@ class MOTDPlugin(Star):
     async def on_astrbot_loaded(self):
         """Bot 初始化完成时"""
         # 启动横幅仅 2 行 INFO(+ 代理模式 1 行): 详细配置在 _load_config 的 DEBUG 留档与 WebUI 配置页
-        _default_disp = f"{self.default_server}:{self.default_port}" if self.default_server else "未设置"
+        if self.enable_group_config:
+            _default_disp = "按群配置"
+        else:
+            defaults = [(label, self.global_default_servers.get(edition)) for label, edition in (("Java", True), ("基岩", False))]
+            _default_disp = ", ".join(f"{label}: {self._format_address(*target) if target else '未设置'}" for label, target in defaults)
         logger.info(f"[MOTD] 插件已加载 v{PLUGIN_VERSION}(Java/基岩 MOTD 查询, ViaVersion/Velocity/BungeeCord 多版本兼容)")
         logger.info(f"[MOTD] 配置摘要: 默认服务器={_default_disp}, 查询类型={self.query_type}, 超时={self.query_timeout}s, "
                     f"输出模式={'图片' if self.output_mode == 'image' else '文本'}, API回退={'开' if self.use_api else '关'}, "
-                    f"头像预取={'开' if self.prefetch_avatars else '关'}, 生效范围={'全部会话' if self.enable_all_sessions else '白名单'}")
+                     f"头像预取={'开' if self.prefetch_avatars else '关'}, 会话白名单={'关' if self.enable_all_sessions else '开'}")
         if self.query_type == "proxy":
             _proxy_detail = (self.velostat_api_url or "未配置") if self.proxy_query_method == "velostat" \
                 else f"{len(self.sub_servers_config.split(',')) if self.sub_servers_config else 0} 个子服配置"
@@ -3599,6 +4036,8 @@ class MOTDPlugin(Star):
 
     async def terminate(self):
         """插件被禁用/重载时释放资源: 取消头像后台任务后关闭共享 HTTP 会话"""
+        if self._group_save_task is not None:
+            await self._group_save_task
         tasks = list(_AVATAR_BG_TASKS)
         if self._avatar_preheat_task is not None:
             tasks.append(self._avatar_preheat_task)

@@ -53,6 +53,7 @@ jobs:
           PACKAGE_NAME="astrbot_plugin_minecraft_motd-v${VERSION}"
           mkdir -p "${PACKAGE_NAME}"
           cp main.py metadata.yaml _conf_schema.json README.md CHANGELOG.md LICENSE logo.png "${PACKAGE_NAME}/"
+          cp -R views "${PACKAGE_NAME}/"
           zip -r "${PACKAGE_NAME}.zip" "${PACKAGE_NAME}"
 
       - name: Create GitHub Release
