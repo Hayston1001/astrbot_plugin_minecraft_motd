@@ -3040,8 +3040,12 @@ class MOTDPlugin(Star):
         return False
     
     def _check_session_allowed(self, event: AstrMessageEvent) -> bool:
-        """检查会话是否允许使用插件"""
-        if self.enable_all_sessions:
+        """检查会话是否允许使用插件
+
+        按群配置的可用范围已经由群关键词决定, 此时白名单停用.
+        配置页会同时隐藏白名单选项, 值保留在配置里, 关闭按群配置后恢复生效.
+        """
+        if self.enable_group_config or self.enable_all_sessions:
             return True
         session_id = event.unified_msg_origin
         return session_id in self.enabled_sessions
@@ -3952,7 +3956,10 @@ class MOTDPlugin(Star):
                     target = self.global_default_servers.get(edition)
                     address = self._format_address(*target) if target else "未设置"
                     defaults += f"🖥️ {label}默认地址: {address}\n"
-            sessions = "不限(未启用白名单)" if self.enable_all_sessions else f"白名单内 {len(self.enabled_sessions)} 个会话"
+            if self.enable_group_config:
+                sessions = "按群配置(白名单停用)"
+            else:
+                sessions = "不限(未启用白名单)" if self.enable_all_sessions else f"白名单内 {len(self.enabled_sessions)} 个会话"
             
             yield self._plain_chain(event,
                 f"📋 MOTD 插件配置\n"
@@ -3991,7 +3998,8 @@ class MOTDPlugin(Star):
         logger.info(f"[MOTD] 插件已加载 v{PLUGIN_VERSION}(Java/基岩 MOTD 查询, ViaVersion/Velocity/BungeeCord 多版本兼容)")
         logger.info(f"[MOTD] 配置摘要: 默认服务器={_default_disp}, 查询类型={self.query_type}, 超时={self.query_timeout}s, "
                     f"输出模式={'图片' if self.output_mode == 'image' else '文本'}, API回退={'开' if self.use_api else '关'}, "
-                     f"头像预取={'开' if self.prefetch_avatars else '关'}, 会话白名单={'关' if self.enable_all_sessions else '开'}")
+                     f"头像预取={'开' if self.prefetch_avatars else '关'}, 会话白名单="
+                     f"{'按群配置(停用)' if self.enable_group_config else '关' if self.enable_all_sessions else '开'}")
         if self.query_type == "proxy":
             _proxy_detail = (self.velostat_api_url or "未配置") if self.proxy_query_method == "velostat" \
                 else f"{len(self.sub_servers_config.split(',')) if self.sub_servers_config else 0} 个子服配置"

@@ -191,16 +191,17 @@
     "enable_all_sessions": {
         "description": "对所有会话生效",
         "type": "bool",
-        "hint": "按群配置时仍须匹配本群关键词, 私聊不触发查询",
-        "default": true
+        "hint": "关闭后只允许白名单内的会话查询. 启用按群配置时此项隐藏不生效",
+        "default": true,
+        "condition": {"enable_group_defaults": false}
     },
     "enabled_sessions": {
         "description": "允许使用插件的会话列表",
         "type": "list",
         "_special": "umo",
-        "hint": "关闭[对所有会话生效]后, 两种配置模式都只允许名单内的会话查询. 从 AstrBot 已识别的会话中选择, 也可手动填写完整会话 ID",
+        "hint": "只允许名单内的会话查询. 从 AstrBot 已识别的会话中选择, 也可手动填写完整会话 ID",
         "default": [],
-        "condition": {"enable_all_sessions": false}
+        "condition": {"enable_group_defaults": false, "enable_all_sessions": false}
     },
     "admin_only_config": {
         "type": "bool",
