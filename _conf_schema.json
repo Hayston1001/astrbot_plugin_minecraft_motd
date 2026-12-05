@@ -47,7 +47,7 @@
     "group_default_servers": {
         "description": "群配置列表",
         "type": "template_list",
-        "hint": "每个群添加一项并设置默认服务器. 会话白名单仍然生效",
+        "hint": "每个群添加一项并设置默认服务器. 启用按群配置时, 会话白名单隐藏且不生效",
         "default": [],
         "condition": {"enable_group_defaults": true},
         "templates": {
