@@ -1485,7 +1485,7 @@ def parse_sub_servers_config(config_str: str) -> list:
         return []
 
     servers = []
-    for item in config_str.split(","):
+    for index, item in enumerate(config_str.split(","), start=1):
         item = item.strip()
         if not item:
             continue
@@ -1506,8 +1506,8 @@ def parse_sub_servers_config(config_str: str) -> list:
                 if params:
                     host = f"{host}?{params}"
                 servers.append({"name": name.strip(), "host": host, "port": port})
-            except ValueError as e:
-                logger.warning(f"[MOTD] 子服配置解析失败: {item} ({e})")
+            except ValueError:
+                logger.warning(f"[MOTD] 子服配置第 {index} 项({name.strip() or '未命名'})解析失败: 名称或地址为空, 或端口无效")
         elif len(parts) == 2:
             # 没有服务器名, 用 host:port 作为名称
             host, port_str = parts
@@ -1519,10 +1519,10 @@ def parse_sub_servers_config(config_str: str) -> list:
                 if params:
                     host = f"{host}?{params}"
                 servers.append({"name": f"{host.partition('?')[0]}:{port}", "host": host, "port": port})
-            except ValueError as e:
-                logger.warning(f"[MOTD] 子服配置解析失败: {item} ({e})")
+            except ValueError:
+                logger.warning(f"[MOTD] 子服配置第 {index} 项解析失败: 地址为空或端口无效")
         else:
-            logger.warning(f"[MOTD] 子服配置格式错误: {item}")
+            logger.warning(f"[MOTD] 子服配置第 {index} 项格式错误, 应为 名称:host:port 或 host:port")
 
     return servers
 
@@ -3635,7 +3635,9 @@ class MOTDPlugin(Star):
             logger.error(f"[MOTD] 查询超时(>{self.query_timeout}s): {server_address}")
             result = {"error": "查询超时, 服务器响应时间过长"}
         except Exception as e:
-            logger.error(f"[MOTD] 查询异常: {server_address} {self._redact_address_text(str(e), server, port)}", exc_info=True)
+            redacted_error = self._redact_address_text(str(e), server, port)
+            # 带连接 ID 的地址不附原始异常: 回溯里的异常文本未经脱敏
+            logger.error(f"[MOTD] 查询异常: {server_address} {redacted_error}", exc_info="?" not in server)
             result = {"error": "查询异常, 请检查服务器地址和端口"}
 
         # 头像磁盘缓存命中即用(查询路径零网络开销), 过期/缺失项入队后台静默刷新(新图下次查询生效),
