@@ -33,7 +33,7 @@
     "default_java_server": {
         "description": "Java 默认查询地址",
         "type": "string",
-        "hint": "填写域名或 IP, 可带端口(默认 25565). 代理模式下填代理入口. 留空表示没有 Java 默认服",
+        "hint": "填写域名或 IP, 可带端口(默认 25565). 留空表示没有 Java 默认服. 26.4+服务器启用连接 ID时写 host:port?_id=<id> 或 <id>@host:port. 代理模式下填代理入口.",
         "default": "",
         "condition": {"enable_group_defaults": false}
     },
@@ -65,7 +65,7 @@
                     "java_server": {
                         "description": "Java 版默认地址",
                         "type": "string",
-                        "hint": "填写域名或 IP, 可带端口(默认 25565). 代理模式下填代理入口. 留空表示本群没有 Java 默认地址",
+                        "hint": "填写域名或 IP, 可带端口(默认 25565). 服务器启用连接 ID 时可写 host?_id=ID 或 ID@host. 代理模式下填代理入口. 留空表示本群没有 Java 默认地址",
                         "default": ""
                     },
                     "bedrock_server": {
@@ -110,7 +110,7 @@
                     "server": {
                         "description": "查询地址",
                         "type": "string",
-                        "hint": "填写域名或 IP. 省略端口时 Java 版用 25565, 基岩版用 19132. 地址无效时该条关键词不生效",
+                        "hint": "填写域名或 IP. 省略端口时 Java 版用 25565, 基岩版用 19132. Java 地址可带连接 ID(host?_id=ID 或 ID@host). 地址无效时该条关键词不生效",
                         "default": "",
                         "condition": {"use_custom_server": true}
                     }
@@ -185,7 +185,7 @@
         "description": "子服地址列表",
         "type": "string",
         "default": "",
-        "hint": "子服地址, 格式: 服务器名:host:port,服务器名:host:port(逗号分隔)",
+        "hint": "子服地址, 格式: 服务器名:host:port,服务器名:host:port(逗号分隔). 端口后可加 ?_id=连接ID",
         "condition": {"query_type": "proxy", "proxy_query_method": "direct"}
     },
     "enable_all_sessions": {

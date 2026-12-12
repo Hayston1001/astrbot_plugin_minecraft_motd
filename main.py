@@ -122,6 +122,8 @@ PROTOCOL_VERSION_MAP: Dict[int, Tuple[str, str]] = {
     774:  ("1.21.11", "1.21"),
     775:  ("26.1-26.1.2", "26.1"),
     776:  ("26.2", "26.2"),
+    777:  ("26.3", "26.3"),
+    778:  ("26.4", "26.4"),
 }
 
 # 直连握手自报的协议号: 取映射表中最新协议(随版本映射更新自动跟进)
@@ -852,6 +854,23 @@ def _is_ip_address(host: str) -> bool:
     return len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts)
 
 
+def _split_address_params(address: str) -> Tuple[str, str]:
+    """拆分地址主体与查询参数, 支持 'host?_id=ID' 和 'ID@host' 两种写法
+
+    Minecraft 26.4 起服务器可用 allowed-connection-ids 限制连接, 客户端在地址后携带
+    ?_id=ID(或简写 ID@host) 才能看到状态并加入. 返回 (主体, 参数串):
+    'example.com:25565?_id=abc' -> ('example.com:25565', '_id=abc').
+    """
+    authority, _sep, params = address.strip().partition("?")
+    if "@" in authority:
+        conn_id, _, authority = authority.rpartition("@")
+        conn_id = conn_id.strip()
+        if conn_id:
+            id_param = f"_id={quote(conn_id, safe='')}"
+            params = f"{id_param}&{params}" if params else id_param
+    return authority.strip(), params.strip()
+
+
 def _get_srv_resolvers() -> List[str]:
     """组装 SRV 查询的解析器列表: 系统 DNS 优先(Linux/macOS 读 /etc/resolv.conf), 公共 DNS 兜底(国内优先)"""
     global _SRV_RESOLVERS_CACHE
@@ -1009,6 +1028,10 @@ async def _resolve_minecraft_srv(host: str) -> Optional[Tuple[str, int]]:
 async def query_java_server_direct(host: str, port: int = JAVA_DEFAULT_PORT, timeout: int = 5) -> Dict[str, Any]:
     """直接查询 Java 版服务器状态(asyncio 异步 TCP, 不阻塞事件循环)"""
 
+    # 26.4 起地址可带查询参数(如 ?_id=ID): 连接与 DNS 只用主机名, 握手包原样携带参数
+    connect_host, _sep, params = host.partition('?')
+    handshake_host = host.strip()
+
     def _pack_varint(value: int) -> bytes:
         result = b""
         while True:
@@ -1037,17 +1060,17 @@ async def query_java_server_direct(host: str, port: int = JAVA_DEFAULT_PORT, tim
     async def _do_query() -> Dict[str, Any]:
         # SRV 解析: 输入纯域名且未显式指定端口(默认 25565)时, 先查 _minecraft._tcp.<host> 的
         # SRV 记录(与原版客户端一致), 命中则连接 SRV 目标; 握手包仍携带用户输入的原始地址
-        connect_host, connect_port = host, port
-        if port == JAVA_DEFAULT_PORT and not _is_ip_address(host):
-            srv = await _resolve_minecraft_srv(host)
+        target_host, target_port = connect_host, port
+        if port == JAVA_DEFAULT_PORT and not _is_ip_address(target_host):
+            srv = await _resolve_minecraft_srv(target_host)
             if srv:
-                connect_host, connect_port = srv
-        reader, writer = await asyncio.open_connection(connect_host, connect_port)
+                target_host, target_port = srv
+        reader, writer = await asyncio.open_connection(target_host, target_port)
         try:
             # 发送握手包
             handshake_data = (
                 _pack_varint(_HANDSHAKE_PROTOCOL) +  # 协议版本: 映射表最新真实协议号(真实客户端发自身真实协议; -1 是探测惯例值, 会被 Via 屏蔽下界标记且可能被部分严格实现断连)
-                _pack_data(host.encode('utf-8')) +
+                _pack_data(handshake_host.encode('utf-8')) +
                 struct.pack('>H', port) +
                 _pack_varint(1)  # 状态请求
             )
@@ -1104,6 +1127,11 @@ async def query_java_server_direct(host: str, port: int = JAVA_DEFAULT_PORT, tim
         return {"error": "无法解析服务器地址, 请检查主机名是否正确"}
     except ConnectionRefusedError:
         return {"error": "连接被拒绝, 服务器可能未运行或端口不正确"}
+    except (asyncio.IncompleteReadError, ConnectionResetError) as e:
+        # 服务器在状态响应前断开: 启用 allowed-connection-ids 时, 缺少或错误 _id 就是这个表现
+        if params:
+            return {"error": "连接被服务器关闭, 请检查连接 ID(?_id= 或 ID@地址)是否正确"}
+        return {"error": f"查询失败: {str(e)}"}
     except Exception as e:
         return {"error": f"查询失败: {str(e)}"}
 
@@ -1138,6 +1166,11 @@ async def query_java_server(host: str, port: int = JAVA_DEFAULT_PORT, timeout: i
         return _stamp(direct_result)
 
     if not use_api:
+        return direct_result
+
+    # 带连接 ID 等参数时 API 无法携带, 回退必然失败, 不再消耗剩余死线与配额
+    if "?" in host:
+        logger.debug("[MOTD] 地址带查询参数, 跳过 API 回退")
         return direct_result
 
     # 直连失败: 用死线剩余部分回退 API(总死线仍为 timeout, 无固定值)
@@ -1456,8 +1489,12 @@ def parse_sub_servers_config(config_str: str) -> list:
         item = item.strip()
         if not item:
             continue
+        # 端口后可跟查询参数(26.4 连接 ID): 名称:host:port?_id=ID
+        target, _sep, params = item.partition("?")
+        target = target.strip()
+        params = params.strip()
 
-        parts = item.split(":")
+        parts = target.split(":")
         if len(parts) == 3:
             name, host, port_str = parts
             try:
@@ -1465,7 +1502,10 @@ def parse_sub_servers_config(config_str: str) -> list:
                 # 审计 F047: 端口范围与非空字段校验
                 if not (1 <= port <= 65535) or not name.strip() or not host.strip():
                     raise ValueError("端口越界或名称/地址为空")
-                servers.append({"name": name.strip(), "host": host.strip(), "port": port})
+                host = host.strip()
+                if params:
+                    host = f"{host}?{params}"
+                servers.append({"name": name.strip(), "host": host, "port": port})
             except ValueError as e:
                 logger.warning(f"[MOTD] 子服配置解析失败: {item} ({e})")
         elif len(parts) == 2:
@@ -1475,7 +1515,10 @@ def parse_sub_servers_config(config_str: str) -> list:
                 port = int(port_str)
                 if not (1 <= port <= 65535) or not host.strip():
                     raise ValueError("端口越界或地址为空")
-                servers.append({"name": f"{host}:{port}", "host": host.strip(), "port": port})
+                host = host.strip()
+                if params:
+                    host = f"{host}?{params}"
+                servers.append({"name": f"{host.partition('?')[0]}:{port}", "host": host, "port": port})
             except ValueError as e:
                 logger.warning(f"[MOTD] 子服配置解析失败: {item} ({e})")
         else:
@@ -2978,7 +3021,9 @@ class MOTDPlugin(Star):
 
     @staticmethod
     def _format_address(host: str, port: int) -> str:
-        return f"[{host.strip('[]')}]:{port}" if ":" in host else f"{host}:{port}"
+        base, sep, params = host.partition("?")
+        address = f"[{base.strip('[]')}]:{port}" if ":" in base else f"{base}:{port}"
+        return f"{address}?{params}" if sep else address
 
     @staticmethod
     def _normalize_query_trigger(word: Any, is_java: bool, label: str) -> str | None:
@@ -3072,12 +3117,14 @@ class MOTDPlugin(Star):
         """
         解析服务器地址和端口
         如果用户指定了地址但不带端口, 使用标准端口(Java 25565 / 基岩 19132)
+        地址可带查询参数(26.4 连接 ID: host?_id=ID 或 ID@host), 参数仅保留在 Java 地址中
         """
+        authority, params = _split_address_params(address)
         # 裸 IPv6(多个 ':' 且无方括号)不含端口信息, 整体视作 host(审计 F049/F058)
-        if ':' in address and address.count(':') > 1 and not address.lstrip().startswith('['):
-            return address.strip('[]'), (JAVA_DEFAULT_PORT if is_java else BEDROCK_DEFAULT_PORT)
-        if ':' in address:
-            host, port_str = address.rsplit(':', 1)
+        if ':' in authority and authority.count(':') > 1 and not authority.lstrip().startswith('['):
+            host, port = authority.strip('[]'), (JAVA_DEFAULT_PORT if is_java else BEDROCK_DEFAULT_PORT)
+        elif ':' in authority:
+            host, port_str = authority.rsplit(':', 1)
             try:
                 port = int(port_str)
             except ValueError:
@@ -3086,8 +3133,13 @@ class MOTDPlugin(Star):
                 port = JAVA_DEFAULT_PORT if is_java else BEDROCK_DEFAULT_PORT
             host = host.strip('[]')
         else:
-            host = address
+            host = authority
             port = JAVA_DEFAULT_PORT if is_java else BEDROCK_DEFAULT_PORT
+        if params:
+            if is_java:
+                host = f"{host}?{params}"
+            else:
+                logger.debug(f"[MOTD] 基岩版地址忽略查询参数: ?{params}")
         return host, port
     
     def _format_motd(self, motd_data: Any, _depth: int = 0) -> str:
@@ -3527,12 +3579,12 @@ class MOTDPlugin(Star):
             ))
             return
         server, port = target
-        logger.debug(f"[MOTD] 查询目标: {server}:{port}")
+        logger.debug(f"[MOTD] 查询目标: {self._format_address(server, port)}")
         if is_proxy:
             await self._do_proxy_query(event, server, port)
             return
 
-        server_address = f"{server}:{port}"
+        server_address = self._format_address(server, port)
 
         # 发送查询中提示(best-effort: 失败不阻塞主查询流程)
         try:
@@ -3609,7 +3661,7 @@ class MOTDPlugin(Star):
 
     async def _do_proxy_query(self, event: AstrMessageEvent, proxy_host: str, proxy_port: int):
         """执行代理服务器查询"""
-        proxy_address = f"{proxy_host}:{proxy_port}"
+        proxy_address = self._format_address(proxy_host, proxy_port)
         logger.info(f"[MOTD] 开始代理查询: method={self.proxy_query_method}, server='{proxy_address}', 超时={self.query_timeout}s")
 
         # 发送查询中提示(best-effort: 失败不阻塞主查询流程)

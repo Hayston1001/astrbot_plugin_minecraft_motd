@@ -71,6 +71,8 @@ AstrBot 插件, 查询 Minecraft Java / 基岩版服务器状态, 输出像素�
 
 查询地址按以下顺序选择: 消息中指定的地址 > 关键词指定的地址 > 默认地址.
 
+Java 服务器启用 26.4 的 `allowed-connection-ids` 时, 地址需带连接 ID: `host?_id=ID`, 或简写 `ID@host`, 例如 `motd example.com?_id=abc123`. 子服配置可写 `lobby:host:port?_id=ID`.
+
 ## 使用
 
 默认关键词:
