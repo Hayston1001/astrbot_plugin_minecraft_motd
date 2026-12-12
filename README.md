@@ -14,12 +14,12 @@ AstrBot 插件, 查询 Minecraft Java / 基岩版服务器状态, 输出像素�
 
 ## 功能
 
-- Java / 基岩版查询, 自动解析 SRV(指定端口时跳过), 自动适配 RakNet 与 NetherNet
+- Java / 基岩版查询, 自动解析 SRV(使用默认端口 25565 时), 自动适配 RakNet 与 NetherNet
 - 兼容 ViaVersion 多版本和 Velocity / BungeeCord 代理, 可查询代理子服
 - 图片卡片: 像素风 MOTD, 服务器图标, 在线玩家头像, 查询延迟
 - 还原 MOTD 颜色码, 格式码和 JSON 组件
 - 自定义关键词, 可按群设置默认服务器和关键词
-- 直连失败可回退 mcstatus.io API
+- 直连失败可回退 mcstatus.io API(带连接 ID 的地址除外)
 - 头像和图标本地缓存, 后台刷新, 查询不等待下载
 - 会话白名单, 配置指令仅管理员可用
 
@@ -37,13 +37,13 @@ AstrBot 插件, 查询 Minecraft Java / 基岩版服务器状态, 输出像素�
 
 | 配置项 | 说明 |
 |--------|------|
-| `default_java_server` / `default_bedrock_server` | Java / 基岩默认查询地址, 可带端口 (默认 25565 / 19132) |
+| `default_java_server` / `default_bedrock_server` | Java / 基岩默认查询地址, 可带端口 (默认 25565 / 19132). Java 地址可带连接 ID (`?_id=ID` 或 `ID@host`) |
 | `enable_group_defaults` | 启用按群配置 |
 | `keyword_routes` | 全局关键词列表, 仅关闭按群配置时使用 |
 | `query_type` | `normal` 查单个服务器; `proxy` 查代理及其子服, 仅影响 Java |
 | `proxy_query_method` | `velostat` 或 `direct` |
 | `velostat_api_url` | velostat API 地址, 如 `http://IP:8080` |
-| `sub_servers` | 子服列表, 如 `lobby:host:port,survival:host:port` |
+| `sub_servers` | 子服列表, 如 `lobby:host:port,survival:host:port`; 需要连接 ID 时在端口后加 `?_id=ID` |
 | `enable_all_sessions` / `enabled_sessions` | 会话白名单, 仅在关闭按群配置时生效 |
 | `use_api` | Java 直连失败后回退 mcstatus.io |
 | `query_timeout` | 单次查询总超时(秒) |
@@ -125,7 +125,7 @@ Webhook 接入还需在 QQ 开放平台勾选 `GROUP_MESSAGE_CREATE` 群事件. 
 ### 代理查询失败
 
 - velostat: 确认插件已安装运行, API 地址可访问: `curl http://代理IP:8080/status`.
-- 子服直连: 确认地址格式为 `名称:host:port`, 且子服端口可访问.
+- 子服直连: 确认地址格式为 `名称:host:port`, 需要连接 ID 时写 `名称:host:port?_id=ID`, 且子服端口可访问.
 
 ### 查询超时或连接被拒绝
 
