@@ -3025,6 +3025,21 @@ class MOTDPlugin(Star):
         address = f"[{base.strip('[]')}]:{port}" if ":" in base else f"{base}:{port}"
         return f"{address}?{params}" if sep else address
 
+    def _format_display_address(self, host: str, port: int) -> str:
+        """展示用地址: 去掉查询参数(如 26.4 连接 ID), 只显示主机与端口
+
+        保存配置仍用 _format_address(保留参数, 否则重启后 _id 丢失).
+        """
+        return self._format_address(host.partition("?")[0], port)
+
+    def _redact_address_text(self, text: str, host: str, port: int) -> str:
+        """把异常文本中可能出现的完整地址替换为脱敏地址, 避免连接 ID 泄露到回复或日志"""
+        display = self._format_display_address(host, port)
+        for raw in (self._format_address(host, port), host):
+            if raw and raw != display:
+                text = text.replace(raw, display)
+        return text
+
     @staticmethod
     def _normalize_query_trigger(word: Any, is_java: bool, label: str) -> str | None:
         trigger = word.strip().lower() if isinstance(word, str) else ""
@@ -3430,18 +3445,20 @@ class MOTDPlugin(Star):
         """服务器图标缓存策略: 
         本次查询带图标 → 写入/刷新磁盘缓存并返回; 
         未带图标 → 回退显示上一次成功获取的缓存图标(图标缓存无 TTL 门限, 永久保留最后成功值; 无则 None, 渲染为首字母占位块)
+        地址带查询参数(如连接 ID)时以 host:port 作缓存键, 参数不进入缓存文件名
         """
+        cache_key = server_address.partition("?")[0]
         icon = result.get("icon")
         if icon:
             if not _is_valid_icon_data_uri(icon):
                 # 审计 F001: 恶意服务器可在 icon 字段注入任意字符串, 校验不过直接丢弃
-                logger.warning(f"[MOTD] 服务器上报图标未通过校验, 已丢弃: {server_address}")
+                logger.warning(f"[MOTD] 服务器上报图标未通过校验, 已丢弃: {cache_key}")
             else:
-                cache_server_icon(server_address, icon)
+                cache_server_icon(cache_key, icon)
                 return icon
-        cached = get_cached_server_icon(server_address)
+        cached = get_cached_server_icon(cache_key)
         if cached:
-            logger.debug(f"[MOTD] 本次查询未返回图标, 使用磁盘缓存图标: {server_address}")
+            logger.debug(f"[MOTD] 本次查询未返回图标, 使用磁盘缓存图标: {cache_key}")
         return cached
 
     def _format_response(self, result: Dict[str, Any], server_address: str, is_java: bool = True,
@@ -3552,7 +3569,8 @@ class MOTDPlugin(Star):
         *, keyword_target: tuple[str, int] | None = None,
     ):
         """执行 MOTD 查询的核心逻辑"""
-        logger.info(f"[MOTD] 开始查询: server='{server}', is_java={is_java}, 超时={self.query_timeout}s, 会话={event.unified_msg_origin}")
+        server_display = _split_address_params(server)[0]
+        logger.info(f"[MOTD] 开始查询: server='{server_display}', is_java={is_java}, 超时={self.query_timeout}s, 会话={event.unified_msg_origin}")
 
         # 检查会话权限
         if not self._check_session_allowed(event):
@@ -3579,12 +3597,12 @@ class MOTDPlugin(Star):
             ))
             return
         server, port = target
-        logger.debug(f"[MOTD] 查询目标: {self._format_address(server, port)}")
+        logger.debug(f"[MOTD] 查询目标: {self._format_display_address(server, port)}")
         if is_proxy:
             await self._do_proxy_query(event, server, port)
             return
 
-        server_address = self._format_address(server, port)
+        server_address = self._format_display_address(server, port)
 
         # 发送查询中提示(best-effort: 失败不阻塞主查询流程)
         try:
@@ -3617,8 +3635,8 @@ class MOTDPlugin(Star):
             logger.error(f"[MOTD] 查询超时(>{self.query_timeout}s): {server_address}")
             result = {"error": "查询超时, 服务器响应时间过长"}
         except Exception as e:
-            logger.error(f"[MOTD] 查询异常: {server_address} {e}", exc_info=True)
-            result = {"error": f"查询异常: {str(e)}"}
+            logger.error(f"[MOTD] 查询异常: {server_address} {self._redact_address_text(str(e), server, port)}", exc_info=True)
+            result = {"error": "查询异常, 请检查服务器地址和端口"}
 
         # 头像磁盘缓存命中即用(查询路径零网络开销), 过期/缺失项入队后台静默刷新(新图下次查询生效),
         # 避免渲染服务器的浏览器临时拉取 mc-heads 失败/限流导致头像缺失
@@ -3661,7 +3679,7 @@ class MOTDPlugin(Star):
 
     async def _do_proxy_query(self, event: AstrMessageEvent, proxy_host: str, proxy_port: int):
         """执行代理服务器查询"""
-        proxy_address = self._format_address(proxy_host, proxy_port)
+        proxy_address = self._format_display_address(proxy_host, proxy_port)
         logger.info(f"[MOTD] 开始代理查询: method={self.proxy_query_method}, server='{proxy_address}', 超时={self.query_timeout}s")
 
         # 发送查询中提示(best-effort: 失败不阻塞主查询流程)
@@ -3676,7 +3694,8 @@ class MOTDPlugin(Star):
             # 统一死线: query_java_server 内部自限, 无需外层总闸
             proxy_result = await query_java_server(proxy_host, proxy_port, self.query_timeout, self.use_api)
         except (asyncio.TimeoutError, Exception) as e:
-            proxy_result = {"error": f"代理服务器查询失败: {str(e)}"}
+            logger.debug(f"[MOTD] 代理服务器查询异常: {proxy_address} {self._redact_address_text(str(e), proxy_host, proxy_port)}")
+            proxy_result = {"error": "代理服务器查询失败, 请检查地址和端口"}
 
         # 查询子服
         sub_servers_data = {}
@@ -3947,6 +3966,7 @@ class MOTDPlugin(Star):
                 return
             server, port = target
             address = self._format_address(server, port)
+            display_address = self._format_display_address(server, port)
 
             # 验证服务器是否可连接
             yield self._plain_chain(event, f"{self._emoji(event, 'searching')} 正在验证...")
@@ -3957,12 +3977,13 @@ class MOTDPlugin(Star):
             except asyncio.TimeoutError:
                 result = {"error": "验证超时"}
             except Exception as e:
-                result = {"error": str(e)}
+                logger.debug(f"[MOTD] 验证异常: {display_address} {self._redact_address_text(str(e), server, port)}")
+                result = {"error": "验证异常, 请检查服务器地址和端口"}
             
             if "error" in result:
                 yield self._plain_chain(event,
                     f"{self._emoji(event, 'fail')} 无法连接到服务器\n"
-                    f"地址: {address}\n"
+                    f"地址: {display_address}\n"
                     f"错误: {result['error']}\n"
                     f"请检查地址是否正确, 或服务器是否在线"
                 )
@@ -3975,7 +3996,7 @@ class MOTDPlugin(Star):
 
             try:
                 self._save_config_updates({_GLOBAL_DEFAULT_SERVER_FIELDS[True]: address})
-                logger.info(f"[MOTD] Java 默认地址已保存: {address}")
+                logger.info(f"[MOTD] Java 默认地址已保存: {display_address}")
             except Exception as e:
                 logger.error(f"[MOTD] 保存配置失败: {e}", exc_info=True)
                 yield self._plain_chain(event,
@@ -3987,7 +4008,7 @@ class MOTDPlugin(Star):
 
             yield self._plain_chain(event,
                 f"{self._emoji(event, 'success')} Java 默认服务器设置成功\n"
-                f"地址: {address}\n"
+                f"地址: {display_address}\n"
                 f"MOTD: {self._format_motd(result.get('description', '无描述'))}"
             )
         
@@ -4000,13 +4021,13 @@ class MOTDPlugin(Star):
                     group_info = f"👥 当前群聊: 机器人 ID {group_key[0]}, 群 ID {group_key[1]}\n"
                     for label, edition in (("Java", True), ("基岩", False)):
                         target = self.group_default_servers.get((*group_key, edition))
-                        address = self._format_address(*target) if target else "未设置"
+                        address = self._format_display_address(*target) if target else "未设置"
                         defaults += f"  本群{label}默认地址: {address}\n"
             else:
                 defaults = ""
                 for label, edition in (("Java", True), ("基岩", False)):
                     target = self.global_default_servers.get(edition)
-                    address = self._format_address(*target) if target else "未设置"
+                    address = self._format_display_address(*target) if target else "未设置"
                     defaults += f"🖥️ {label}默认地址: {address}\n"
             if self.enable_group_config:
                 sessions = "按群配置(白名单停用)"
@@ -4046,7 +4067,7 @@ class MOTDPlugin(Star):
             _default_disp = "按群配置"
         else:
             defaults = [(label, self.global_default_servers.get(edition)) for label, edition in (("Java", True), ("基岩", False))]
-            _default_disp = ", ".join(f"{label}: {self._format_address(*target) if target else '未设置'}" for label, target in defaults)
+            _default_disp = ", ".join(f"{label}: {self._format_display_address(*target) if target else '未设置'}" for label, target in defaults)
         logger.info(f"[MOTD] 插件已加载 v{PLUGIN_VERSION}(Java/基岩 MOTD 查询, ViaVersion/Velocity/BungeeCord 多版本兼容)")
         logger.info(f"[MOTD] 配置摘要: 默认服务器={_default_disp}, 查询类型={self.query_type}, 超时={self.query_timeout}s, "
                     f"输出模式={'图片' if self.output_mode == 'image' else '文本'}, API回退={'开' if self.use_api else '关'}, "
