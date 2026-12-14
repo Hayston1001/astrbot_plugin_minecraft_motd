@@ -2,6 +2,11 @@
 
 # MC 服务器状态查询
 
+[![AstrBot 市场下载](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fcloud.astrbot.app%2Fapi%2Fv1%2Fmarket%2Fplugins%2Fhayston1001-astrbot-plugin-minecraft-motd-21a7b3c7bf5646d7&query=%24.data.downloads&label=AstrBot%20%E5%B8%82%E5%9C%BA%E4%B8%8B%E8%BD%BD&color=2ea44f&style=flat-square&cacheSeconds=3600)](https://cloud.astrbot.app/plugin/Hayston1001/astrbot_plugin_minecraft_motd)
+[![AstrBot](https://img.shields.io/badge/AstrBot-%3E%3D4.17.0-24292f?style=flat-square)](https://github.com/AstrBotDevs/AstrBot)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-3DA639?style=flat-square)](LICENSE)
+
 AstrBot 插件, 查询 Minecraft Java / 基岩版服务器状态, 输出像素风图片卡片或纯文本.
 
 > [!TIP]
