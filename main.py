@@ -1628,7 +1628,7 @@ def _build_dirt_tile_data_uri() -> str:
 _DIRT_TILE = _build_dirt_tile_data_uri()
 
 
-_MOTD_TEMPLATE_SRC = '''
+_CARD_HEADER = '''
 <!-- astrbot-t2i-shiki-runtime: 本卡片无代码块, 携带此标记 ID 使 AstrBot 跳过注入 1.2MB Shiki 代码高亮运行时,
      上传到云端渲染服务(t2i_endpoint)的体积从 ~1.3MB 降到 ~50KB, 弱机/小水管显著减负 -->
 <meta name="viewport" content="width=1280; height=1">
@@ -1641,16 +1641,16 @@ body {
     /* ── 设计 token: MC 调色板 ── */
     --green: #55FF55; --green-xp: #7EFC20; --gold: #FFAA00;
     --red: #FF5555; --aqua: #55FFFF;
-    --panel: #3F3F3F; --panel-hi: #757575; --panel-lo: #191919;
-    --slot: #2B2B2B; --slot-hi: #141414; --slot-lo: #4E4E4E;
-    --ink: #EDEDED; --muted: #A6A6A6;
+    --panel: #272C32; --panel-hi: #505963; --panel-lo: #101318;
+    --slot: #171B20; --slot-hi: #090C10; --slot-lo: #414952;
+    --ink: #F3F5F7; --muted: #BCC6D1;
     --pixel: 'Press Start 2P', 'Microsoft YaHei', monospace;
     --sans: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif;
     font-family: var(--sans);
     color: var(--ink);
     width: 1280px;
     box-sizing: border-box;
-    padding: 30px;
+    padding: 24px;
     background-color: #5A3E24;
     background-image: url("__DIRT_TILE__");
     background-size: 96px 96px;
@@ -1672,10 +1672,11 @@ body {
 /* ── MC GUI 浮雕面板: 上左亮 / 下右暗 ── */
 .panel {
     background: var(--panel);
+    box-shadow: 0 0 0 4px #101317;
     border-style: solid;
     border-width: 4px;
     border-color: var(--panel-hi) var(--panel-lo) var(--panel-lo) var(--panel-hi);
-    padding: 30px 34px 34px;
+    padding: 30px 34px;
     box-sizing: border-box;
     flex: 1 0 auto;
     display: flex;
@@ -1711,11 +1712,18 @@ body {
     height: 92px;
     image-rendering: pixelated;
 }
-.icon-letter {
-    font-family: var(--pixel);
-    font-size: 36px;
-    color: var(--muted);
-    text-shadow: 3px 3px 0 #000;
+.grass-block {
+    /* 无服标时绘制像素草方块 */
+    width: 80px;
+    height: 80px;
+    background:
+        linear-gradient(#58943B 0 0) 10px 20px / 10px 20px,
+        linear-gradient(#63A33F 0 0) 40px 20px / 20px 10px,
+        linear-gradient(#518E35 0 0) 70px 20px / 10px 20px,
+        linear-gradient(#8AD052 0 10px, #65AE42 10px 20px, transparent 20px),
+        url("__DIRT_TILE__") center / 80px;
+    background-repeat: no-repeat;
+    box-shadow: 0 4px #090C10;
 }
 .head-main {
     flex: 1;
@@ -1733,9 +1741,8 @@ body {
     font-weight: 700;
     color: #fff;
     text-shadow: 3px 3px 0 #000;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
     min-width: 0;
 }
 .badge {
@@ -1743,9 +1750,9 @@ body {
     font-size: 17px;
     line-height: 1.4;
     padding: 7px 12px;
-    background: #191919;
-    border: 2px solid var(--accent, var(--muted));
-    color: var(--accent, var(--muted));
+    background: var(--accent);
+    box-shadow: inset 0 -4px #0003, 0 3px #101317;
+    color: #101820;
     letter-spacing: 2px;
     flex: 0 0 auto;
 }
@@ -1769,6 +1776,10 @@ body {
     overflow-wrap: anywhere;
 }
 .version-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
     font-size: 28px;
     font-weight: 600;
     color: #EDEDED;
@@ -1802,12 +1813,13 @@ body {
     letter-spacing: 2px;
     margin-top: 6px;
 }
+.latency-num small { font-size: 22px; margin-left: 6px; }
 
 /* ── 聊天框样式 MOTD: 半透明黑底 ── */
 .motd-chat {
-    background: rgba(0, 0, 0, 0.55);
-    border: 2px solid #151515;
-    box-shadow: inset 0 0 0 1px #000;
+    background: #11151A;
+    border-left: 6px solid var(--accent);
+    box-shadow: inset 0 3px #080B0F, 0 2px #414952;
     padding: 20px 26px;
     font-size: 32px;
     line-height: 1.6;
@@ -1830,6 +1842,12 @@ body {
     align-items: center;
     gap: 18px;
 }
+.xp-row::before {
+    content: "在线";
+    font-size: 26px;
+    color: var(--muted);
+    flex: none;
+}
 .xp-nums {
     font-family: var(--pixel);
     font-size: 40px;
@@ -1839,14 +1857,28 @@ body {
     text-shadow: 2px 2px 0 #000;
     flex: 0 0 auto;
 }
+.fraction::before {
+    content: "";
+    display: inline-block;
+    width: 0.12em;
+    height: 1.15em;
+    margin: 0 0.65em;
+    vertical-align: -0.06em;
+    background: #8995A3;
+    transform: skewX(-18deg);
+}
 .xp-nums .fraction {
-    font-size: 26px;
+    font-family: var(--sans);
+    font-size: 32px;
+    font-variant-numeric: tabular-nums;
+    text-shadow: none;
     color: var(--muted);
 }
+.xp-nums .fraction::before { font-size: 26px; }
 .xp-track {
     flex: 1;
     height: 26px;
-    background: #131313;
+    background: repeating-linear-gradient(90deg, #11151A 0 18px, #242A30 18px 22px);
     border: 2px solid #050505;
     box-shadow: inset 0 2px 0 rgba(255,255,255,0.08);
     box-sizing: border-box;
@@ -1868,7 +1900,69 @@ body {
     text-align: right;
 }
 
-/* ── 在线玩家头像行(MC Tab 列表风格) ── */
+.err-body {
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    gap: 18px;
+    text-align: center;
+}
+.err-title {
+    font-size: 46px;
+    font-weight: 700;
+    color: #fff;
+    text-shadow: 3px 3px 0 #000;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.err-title::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin: 0 42px 13px 16px;
+    background: var(--red);
+    box-shadow: -16px -16px var(--red), -8px -8px var(--red),
+        8px 8px var(--red), 16px 16px var(--red),
+        -16px 16px var(--red), -8px 8px var(--red),
+        8px -8px var(--red), 16px -16px var(--red);
+}
+.err-msg {
+    background: #381F25;
+    border: 2px solid rgba(255,85,85,0.35);
+    padding: 18px 30px;
+    font-size: 32px;
+    color: #FF9A9A;
+    max-width: 100%;
+    box-sizing: border-box;
+    width: 100%;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.err-addr {
+    font-size: 27px;
+    color: var(--muted);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.foot {
+    background: #191E24;
+    box-shadow: 0 0 0 4px #101317;
+    padding: 12px 32px;
+    text-align: center;
+    font-size: 23px;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+    letter-spacing: 1px;
+    color: var(--muted);
+}
+'''
+
+_MOTD_TEMPLATE_SRC = _CARD_HEADER + '''
 .avatars {
     margin-top: 20px;
     display: flex;
@@ -1880,8 +1974,8 @@ body {
     display: flex;
     align-items: center;
     gap: 10px;
-    background: rgba(0,0,0,0.42);
-    border: 2px solid #262626;
+    background: var(--slot);
+    border: 2px solid #39414A;
     padding: 6px 16px 6px 6px;
     min-width: 0;
     box-sizing: border-box;
@@ -1911,7 +2005,7 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 200px;
+    max-width: 270px;
 }
 .p-more {
     font-family: var(--pixel);
@@ -1921,59 +2015,6 @@ body {
     line-height: 1.5;
 }
 
-/* ── 错误卡: MC 断开连接界面风格 ── */
-.err-body {
-    padding: 46px 30px 40px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    flex: 1;
-    gap: 26px;
-    text-align: center;
-}
-.err-icon {
-    font-size: 66px;
-    line-height: 1;
-    color: var(--red);
-    text-shadow: 3px 3px 0 #000;
-}
-.err-title {
-    font-size: 54px;
-    font-weight: 700;
-    color: #fff;
-    text-shadow: 3px 3px 0 #000;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-}
-.err-msg {
-    background: rgba(255,85,85,0.08);
-    border: 2px solid rgba(255,85,85,0.35);
-    padding: 18px 30px;
-    font-size: 32px;
-    color: #FF9A9A;
-    max-width: 760px;
-    box-sizing: border-box;
-    width: 100%;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-}
-.err-addr {
-    font-size: 27px;
-    color: var(--muted);
-    max-width: 100%;
-    overflow-wrap: anywhere;
-}
-
-/* ── 页脚: 一行等宽小字 ── */
-.foot {
-    margin-top: 20px;
-    text-align: center;
-    font-family: var(--pixel);
-    font-size: 15px;
-    letter-spacing: 1px;
-    color: rgba(255,255,255,0.42);
-}
 </style>
 
 <div class="card">
@@ -1982,7 +2023,6 @@ body {
 
   {% if is_error %}
   <div class="err-body">
-    <div class="err-icon">✖</div>
     <div class="err-title">无法连接到服务器</div>
     <div class="err-msg">{{ error_msg|e }}</div>
     <div class="err-addr">{{ server_address|e }} · {{ edition_label }}</div>
@@ -1994,10 +2034,8 @@ body {
     <div class="slot icon-slot">
       {% if icon %}
       <img src="{{ icon }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block'">
-      <div class="icon-letter" style="display:none">{{ server_address[0]|e|upper }}</div>
-      {% else %}
-      <div class="icon-letter">{{ server_address[0]|e|upper }}</div>
       {% endif %}
+      <div class="grass-block"{% if icon %} style="display:none"{% endif %}></div>
     </div>
     {% endif %}
     <div class="head-main">
@@ -2013,17 +2051,19 @@ body {
     </div>
     {% if show_latency and latency_ms is not none %}
     <div class="head-right">
-      <div class="latency-num {{ latency_class }}">{{ latency_ms }}ms</div>
+      <div class="latency-num {{ latency_class }}">{{ latency_ms }}<small>ms</small></div>
       <div class="latency-label">查询延迟</div>
     </div>
     {% endif %}
   </div>
 
+  {% if motd_html|trim %}
   <div class="motd-chat"><div class="motd-content">{{ motd_html }}</div></div>
+  {% endif %}
 
   <div class="players-block">
     <div class="xp-row">
-      <div class="xp-nums">{{ online_str }}<span class="fraction"> / {{ max_str }}</span></div>
+      <div class="xp-nums">{{ online_str }}<span class="fraction">{{ max_str }}</span></div>
       <div class="xp-track"><div class="xp-fill" style="width: {{ percent }}%"></div></div>
       <div class="xp-pct">{{ percent }}%</div>
     </div>
@@ -2062,239 +2102,9 @@ MOTD_HTML_TEMPLATE = _MOTD_TEMPLATE_SRC.replace("__DIRT_TILE__", _DIRT_TILE)
 # 与主卡片共用同一套设计 token / 泥土背景 / 浮雕面板
 # ============================================================
 
-_PROXY_TEMPLATE_SRC = '''
-<!-- astrbot-t2i-shiki-runtime: 同主卡片, 携带标记 ID 跳过 1.2MB Shiki 运行时注入, 减小上传体积 -->
-<meta name="viewport" content="width=1280; height=1">
-<style>
-@import url('https://cdn.jsdelivr.net/npm/@fontsource/press-start-2p@5/index.min.css');
-html, body {
-    margin: 0; padding: 0;
-}
-body {
-    /* ── 设计 token: 与主卡片保持一致 ── */
-    --green: #55FF55; --green-xp: #7EFC20; --gold: #FFAA00;
-    --red: #FF5555; --aqua: #55FFFF;
-    --panel: #3F3F3F; --panel-hi: #757575; --panel-lo: #191919;
-    --slot: #2B2B2B; --slot-hi: #141414; --slot-lo: #4E4E4E;
-    --ink: #EDEDED; --muted: #A6A6A6;
-    --pixel: 'Press Start 2P', 'Microsoft YaHei', monospace;
-    --sans: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif;
-    font-family: var(--sans);
-    color: var(--ink);
-    width: 1280px;
-    box-sizing: border-box;
-    padding: 30px;
-    background-color: #5A3E24;
-    background-image: url("__DIRT_TILE__");
-    background-size: 96px 96px;
-    image-rendering: pixelated;
-    /* 卡片高度: 同主模板, 由 body_min_height 控制(auto=100vh 自适应 / fixed=固定高度) */
-    min-height: {{ body_min_height }};
-    display: flex;
-    flex-direction: column;
-}
-
-/* 卡片容器: 拉伸填满 body, 面板再填满卡片 */
-.card {
-    display: flex;
-    flex-direction: column;
-    flex: 1 0 auto;
-}
-.panel {
-    background: var(--panel);
-    border-style: solid;
-    border-width: 4px;
-    border-color: var(--panel-hi) var(--panel-lo) var(--panel-lo) var(--panel-hi);
-    padding: 30px 34px 34px;
-    box-sizing: border-box;
-    flex: 1 0 auto;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-.slot {
-    background: var(--slot);
-    border-style: solid;
-    border-width: 4px;
-    border-color: var(--slot-hi) var(--slot-lo) var(--slot-lo) var(--slot-hi);
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.accent-proxy { --accent: var(--aqua); }
-.accent-java { --accent: var(--green); }
-.accent-bedrock { --accent: var(--gold); }
-
-.head {
-    display: flex;
-    align-items: center;
-    gap: 22px;
-    margin-bottom: 22px;
-    min-width: 0;
-}
-.icon-slot {
-    width: 104px;
-    height: 104px;
-    flex: 0 0 auto;
-}
-.icon-slot img {
-    width: 84px;
-    height: 84px;
-    image-rendering: pixelated;
-}
-.icon-letter {
-    font-family: var(--pixel);
-    font-size: 34px;
-    color: var(--muted);
-    text-shadow: 3px 3px 0 #000;
-}
-.head-main {
-    flex: 1;
-    min-width: 0;
-}
-.addr-row {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-width: 0;
-}
-.addr {
-    font-size: 42px;
-    line-height: 1.25;
-    font-weight: 700;
-    color: #fff;
-    text-shadow: 3px 3px 0 #000;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-}
-.badge {
-    font-family: var(--pixel);
-    font-size: 16px;
-    line-height: 1.4;
-    padding: 7px 11px;
-    background: #191919;
-    border: 2px solid var(--accent, var(--muted));
-    color: var(--accent, var(--muted));
-    letter-spacing: 2px;
-    flex: 0 0 auto;
-}
-.meta-row {
-    margin-top: 8px;
-    font-size: 25px;
-    line-height: 1.5;
-    color: var(--muted);
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-width: 0;
-    flex-wrap: wrap;
-}
-.meta-row > span {
-    min-width: 0;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-}
-.version-text {
-    font-size: 28px;
-    font-weight: 600;
-    color: #EDEDED;
-    text-shadow: 1px 1px 0 #191919;
-}
-.via-tag {
-    font-size: 22px;
-    color: var(--gold);
-    background: rgba(255,170,0,0.12);
-    border: 1px solid rgba(255,170,0,0.4);
-    padding: 3px 10px;
-    flex: 0 0 auto;
-}
-.head-right {
-    flex: 0 0 auto;
-    text-align: right;
-}
-.latency-num {
-    font-family: var(--pixel);
-    font-size: 36px;
-    line-height: 1.4;
-    letter-spacing: 0;
-    color: var(--green);
-    text-shadow: 2px 2px 0 #000;
-}
-.latency-num.lat-mid { color: var(--gold); }
-.latency-num.lat-bad { color: var(--red); }
-.latency-label {
-    font-size: 24px;
-    color: var(--muted);
-    letter-spacing: 2px;
-    margin-top: 6px;
-}
-
-/* 母服 MOTD: 聊天框样式, 限 2 行 */
-.motd-chat {
-    background: rgba(0, 0, 0, 0.55);
-    border: 2px solid #151515;
-    box-shadow: inset 0 0 0 1px #000;
-    padding: 16px 24px;
-    font-size: 32px;
-    line-height: 1.55;
-}
-.motd-content {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-
-.xp-row {
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    margin-top: 22px;
-}
-.xp-nums {
-    font-family: var(--pixel);
-    font-size: 40px;
-    line-height: 1.4;
-    letter-spacing: 0;
-    color: var(--green-xp);
-    text-shadow: 2px 2px 0 #000;
-    flex: 0 0 auto;
-}
-.xp-nums .fraction {
-    font-size: 26px;
-    color: var(--muted);
-}
-.xp-track {
-    flex: 1;
-    height: 24px;
-    background: #131313;
-    border: 2px solid #050505;
-    box-shadow: inset 0 2px 0 rgba(255,255,255,0.08);
-    box-sizing: border-box;
-    min-width: 0;
-    overflow: hidden;
-}
-.xp-fill {
-    height: 100%;
-    background: repeating-linear-gradient(90deg, #55FF55 0 18px, #43CC43 18px 22px);
-    box-shadow: inset 0 3px 0 rgba(255,255,255,0.45), inset 0 -2px 0 rgba(0,0,0,0.3);
-}
-.xp-pct {
-    font-family: var(--pixel);
-    font-size: 28px;
-    color: var(--green-xp);
-    text-shadow: 2px 2px 0 #000;
-    flex: 0 0 auto;
-    min-width: 90px;
-    text-align: right;
-}
-
-/* 子服列表 */
+_PROXY_TEMPLATE_SRC = _CARD_HEADER + '''
+.motd-content { -webkit-line-clamp: 2; }
+.panel > .xp-row { margin-top: 24px; }
 .sub-section {
     margin-top: 26px;
 }
@@ -2303,17 +2113,17 @@ body {
     color: var(--muted);
     letter-spacing: 3px;
     padding-bottom: 10px;
-    border-bottom: 2px solid #2A2A2A;
+    border-bottom: 2px solid #48515C;
     margin-bottom: 14px;
 }
 .sub-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
     gap: 12px;
 }
 .sub-cell {
-    background: rgba(0,0,0,0.38);
-    border: 2px solid #262626;
+    background: #151A20;
+    border: 2px solid #39414A;
     padding: 14px 16px 15px;
     display: flex;
     flex-direction: column;
@@ -2323,12 +2133,12 @@ body {
     min-height: 142px;
 }
 .sub-cell.offline {
-    opacity: 0.78;
-    border-color: #4A3A1A;
+    background: #30291E;
+    border-color: #70552E;
 }
 .sub-cell.error {
-    opacity: 0.82;
-    border-color: #4A2020;
+    background: #342127;
+    border-color: #774047;
 }
 .sub-head {
     display: flex;
@@ -2356,16 +2166,21 @@ body {
     min-width: 0;
 }
 .sub-players {
-    font-family: var(--pixel);
-    font-size: 20px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    font-size: 24px;
     line-height: 1.4;
     letter-spacing: 0;
     color: var(--green-xp);
     flex: 0 0 auto;
 }
 .sub-players .fraction {
-    font-size: 14px;
+    font-size: 19px;
     color: var(--muted);
+}
+.sub-players .fraction::before {
+    height: 0.9em;
+    margin: 0 0.32em;
 }
 .mini-track {
     height: 12px;
@@ -2403,10 +2218,12 @@ body {
 }
 .sub-error-text {
     font-size: 23px;
-    color: #FF6B6B;
+    color: #FF9A9A;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     min-width: 0;
 }
 .sub-more {
@@ -2417,66 +2234,12 @@ body {
     color: var(--muted);
 }
 
-/* 母服查询失败时的错误块 */
-.err-body {
-    padding: 26px 10px 10px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    flex: 1;
-    gap: 18px;
-    text-align: center;
-}
-.err-title {
-    font-size: 46px;
-    font-weight: 700;
-    color: #fff;
-    text-shadow: 3px 3px 0 #000;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-}
-.err-msg {
-    background: rgba(255,85,85,0.08);
-    border: 2px solid rgba(255,85,85,0.35);
-    padding: 14px 24px;
-    font-size: 28px;
-    color: #FF9A9A;
-    max-width: 720px;
-    box-sizing: border-box;
-    width: 100%;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-}
-.err-addr {
-    font-size: 25px;
-    color: var(--muted);
-    max-width: 100%;
-    overflow-wrap: anywhere;
-}
-
-.foot {
-    margin-top: 20px;
-    text-align: center;
-    font-family: var(--pixel);
-    font-size: 15px;
-    letter-spacing: 1px;
-    color: rgba(255,255,255,0.42);
-}
 </style>
 
 <div class="card">
 <div class="panel accent-proxy">
 
   {% if proxy.is_error %}
-  <div class="head">
-    <div class="head-main">
-      <div class="addr-row">
-        <span class="addr">{{ proxy.address|e }}</span>
-        <span class="badge">PROXY</span>
-      </div>
-    </div>
-  </div>
   <div class="err-body">
     <div class="err-title">无法连接到代理服务器</div>
     <div class="err-msg">{{ proxy.error_msg|e }}</div>
@@ -2489,10 +2252,8 @@ body {
     <div class="slot icon-slot">
       {% if proxy.icon %}
       <img src="{{ proxy.icon }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block'">
-      <div class="icon-letter" style="display:none">P</div>
-      {% else %}
-      <div class="icon-letter">P</div>
       {% endif %}
+      <div class="grass-block"{% if proxy.icon %} style="display:none"{% endif %}></div>
     </div>
     {% endif %}
     <div class="head-main">
@@ -2507,16 +2268,18 @@ body {
     </div>
     {% if show_latency and proxy.latency_ms is not none %}
     <div class="head-right">
-      <div class="latency-num {{ proxy.latency_class }}">{{ proxy.latency_ms }}ms</div>
+      <div class="latency-num {{ proxy.latency_class }}">{{ proxy.latency_ms }}<small>ms</small></div>
       <div class="latency-label">查询延迟</div>
     </div>
     {% endif %}
   </div>
 
+  {% if proxy.motd_html|trim %}
   <div class="motd-chat"><div class="motd-content">{{ proxy.motd_html }}</div></div>
+  {% endif %}
 
   <div class="xp-row">
-    <div class="xp-nums">{{ proxy.online_str }}<span class="fraction"> / {{ proxy.max_str }}</span></div>
+    <div class="xp-nums">{{ proxy.online_str }}<span class="fraction">{{ proxy.max_str }}</span></div>
     <div class="xp-track"><div class="xp-fill" style="width: {{ proxy.percent }}%"></div></div>
     <div class="xp-pct">{{ proxy.percent }}%</div>
   </div>
@@ -2541,7 +2304,7 @@ body {
       <div class="sub-motd">{{ sub.motd_html }}</div>
       <div class="sub-meter">
         <div class="mini-track"><div class="mini-fill" style="width: {{ sub.percent }}%"></div></div>
-        <span class="sub-players">{{ sub.online_str }}<span class="fraction">/{{ sub.max_str }}</span></span>
+        <span class="sub-players">{{ sub.online_str }}<span class="fraction">{{ sub.max_str }}</span></span>
       </div>
       {% endif %}
     </div>
